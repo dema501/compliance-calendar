@@ -1,0 +1,221 @@
+openapi: 3.0.3
+info:
+  title: Participant Compliance Calendar API
+  description: REST API serving participant smartwatch wear and sync compliance data day by day.
+  version: 1.0.0
+servers:
+  - url: /api/studies
+    description: Study compliance API base path
+paths:
+  /{studyId}/participants/{participantId}/calendar:
+    get:
+      operationId: GetParticipantCalendar
+      summary: Get a participant's Sunday-aligned monthly compliance calendar
+      parameters:
+        - name: studyId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: alpha
+        - name: participantId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: A1001
+        - name: month
+          in: query
+          required: false
+          description: Target month in YYYY-MM format
+          schema:
+            type: string
+            example: "2026-10"
+      responses:
+        "200":
+          description: Monthly compliance calendar grid (28, 35, or 42 days)
+          headers:
+            X-As-Of:
+              description: Reference 'today' date configured on the server (YYYY-MM-DD)
+              schema:
+                type: string
+                example: "2026-10-21"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CalendarResponse"
+        "400":
+          description: Invalid or missing month parameter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Study or participant not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /{studyId}/participants:
+    get:
+      operationId: ListParticipants
+      summary: List study participants and the current server reference date (asOf)
+      parameters:
+        - name: studyId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: alpha
+      responses:
+        "200":
+          description: List of participants in the study
+          headers:
+            X-As-Of:
+              description: Reference 'today' date configured on the server (YYYY-MM-DD)
+              schema:
+                type: string
+                example: "2026-10-21"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ParticipantListResponse"
+        "404":
+          description: Study not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+components:
+  schemas:
+    DayState:
+      type: string
+      enum:
+        - MET
+        - UNMET
+        - NO_ACTIVITY
+        - WAITING_TO_SYNC
+        - FUTURE
+
+    WearStatus:
+      type: object
+      required:
+        - hours
+        - met
+      properties:
+        hours:
+          type: number
+          format: double
+          example: 18.0
+        met:
+          type: boolean
+          example: true
+
+    SyncStatus:
+      type: object
+      required:
+        - count
+        - met
+      properties:
+        count:
+          type: integer
+          example: 2
+        met:
+          type: boolean
+          example: true
+
+    DayCompliance:
+      type: object
+      required:
+        - date
+        - state
+        - wear
+        - sync
+      properties:
+        date:
+          type: string
+          example: "2026-09-27"
+        state:
+          $ref: "#/components/schemas/DayState"
+        wear:
+          $ref: "#/components/schemas/WearStatus"
+        sync:
+          $ref: "#/components/schemas/SyncStatus"
+
+    CalendarResponse:
+      type: object
+      required:
+        - participantId
+        - site
+        - month
+        - days
+      properties:
+        participantId:
+          type: string
+          example: A1001
+        site:
+          type: string
+          example: Site 1
+        month:
+          type: string
+          example: "2026-10"
+        days:
+          type: array
+          items:
+            $ref: "#/components/schemas/DayCompliance"
+
+    ParticipantSummary:
+      type: object
+      required:
+        - participantId
+        - site
+        - enrolledOn
+      properties:
+        participantId:
+          type: string
+          example: A1001
+        deviceId:
+          type: string
+          nullable: true
+          example: watch-x8.QX7M42RJ2KR
+        site:
+          type: string
+          example: Site 1
+        enrolledOn:
+          type: string
+          example: "2026-09-20"
+
+    ParticipantListResponse:
+      type: object
+      required:
+        - asOf
+        - participants
+      properties:
+        asOf:
+          type: string
+          example: "2026-10-21"
+        participants:
+          type: array
+          items:
+            $ref: "#/components/schemas/ParticipantSummary"
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+        - code
+      properties:
+        error:
+          type: string
+          example: "month parameter must be in YYYY-MM format"
+        code:
+          type: string
+          example: "INVALID_MONTH"
