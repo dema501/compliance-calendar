@@ -2,9 +2,9 @@
 .gitignore
 .DS_Store
 Dockerfile
-bin/
-rest
-server
+/bin/
+/rest
+/server
 *.test
 *.out
 README*.md

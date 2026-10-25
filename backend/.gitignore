@@ -1,6 +1,6 @@
-bin/
-rest
-server
+/bin/
+/rest
+/server
 *.test
 *.out
 coverage.txt
