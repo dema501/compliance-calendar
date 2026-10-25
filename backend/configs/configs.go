@@ -22,9 +22,9 @@ type Cors struct {
 
 // AppInfo holds general application metadata for headers and logs.
 type AppInfo struct {
-	Name    string `long:"name" env:"NAME" default:"COMPLIANCE-CALENDAR" description:"server name"`
+	Name    string `long:"name" env:"NAME" description:"server name (defaults to build-time app name)"`
 	Author  string `long:"author" env:"AUTHOR" default:"STUDY-PORTAL" description:"author"`
-	Version string `long:"version" env:"VERSION" default:"1.0.0" description:"version"`
+	Version string `long:"version" env:"VERSION" description:"version (defaults to build-time revision)"`
 }
 
 // Limits wraps concurrency and per-client rate limit settings.

@@ -1,0 +1,43 @@
+name: compliance-calendar
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        APP_NAME: compliance-calendar
+        GIT_BRANCH: "${GIT_BRANCH:-local}"
+        GIT_SHA: "${GIT_SHA:-unknown}"
+    environment:
+      HTTP_PORT: "8080"
+      AS_OF: "${AS_OF:-2026-10-21}"
+      SEED_DIR: "/seed"
+      DEBUG: "${DEBUG:-false}"
+    volumes:
+      - ./seed:/seed
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    environment:
+      LISTEN: "0.0.0.0:8080"
+      STATIC_ENABLED: "true"
+      GZIP: "true"
+    volumes:
+      - ./frontend/dist:/var/www/dist
+    ports:
+      - "3000:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped

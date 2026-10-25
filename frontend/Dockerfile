@@ -1,0 +1,22 @@
+# Stage 1: Build static React + TypeScript bundle with Bun
+FROM oven/bun:1-alpine AS builder
+
+WORKDIR /app
+
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
+
+COPY . .
+RUN bun run build
+
+# Stage 2: Serve static SPA (/var/www/dist) + reverse-proxy /api/* via umputun/reproxy
+FROM umputun/reproxy:latest
+
+COPY --from=builder /app/dist /var/www/dist
+
+ENV LISTEN=0.0.0.0:8080 \
+    STATIC_ENABLED=true \
+    STATIC_RULES="*,^/api/(.*),http://backend:8080/api/$1,http://backend:8080/ping;*,spa:/,/var/www/dist" \
+    GZIP=true
+
+EXPOSE 8080

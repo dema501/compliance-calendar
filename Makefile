@@ -1,0 +1,50 @@
+.PHONY: dev local-dev generate fmt check test build
+
+AS_OF ?= 2026-10-21
+GIT_BRANCH ?= $(shell git rev-parse --abbrev-ref HEAD 2>/dev/null || echo local)
+GIT_SHA ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+COMPOSE ?= $(shell command -v container-compose >/dev/null 2>&1 && echo "container-compose" || echo "docker compose")
+
+## Start full stack with Apple container-compose or Docker Compose (Backend :8080 + Reproxy SPA :3000)
+dev:
+	cd frontend && bun run build
+	@if [ "$(COMPOSE)" = "container-compose" ]; then \
+		container system status >/dev/null 2>&1 || container system start; \
+		if ! container builder status 2>/dev/null | grep -q running; then \
+			container builder delete --force >/dev/null 2>&1 || true; \
+			container builder start --dns 1.1.1.1 --dns 8.8.8.8; \
+		fi; \
+	fi
+	AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) up --build
+
+## Start Backend (:8080) and Frontend Vite dev server (:5173) locally without Docker
+local-dev:
+	@trap 'kill 0' INT TERM; \
+	(cd backend && AS_OF=$(AS_OF) SEED_DIR=../seed HTTP_PORT=8080 go run ./cmd/rest) & \
+	(cd frontend && bun start) & \
+	wait
+
+## Regenerate Go server/DTOs and TypeScript OpenAPI types from api/openapi.yaml
+generate:
+	cd backend && go generate ./...
+	cd frontend && bun fmt
+
+## Format Go and Frontend/Markdown/YAML files
+fmt:
+	cd backend && gofmt -s -w .
+	cd frontend && bun fmt
+
+## Typecheck and lint Backend (go vet) and Frontend (bun check + bun fmt --check)
+check:
+	cd backend && go vet ./...
+	cd frontend && bun check && bun fmt --check
+
+## Run Backend (go test) and Frontend (bun test) suites
+test:
+	cd backend && go test -v -race ./...
+	cd frontend && bun test
+
+## Build production Backend binary and Frontend static bundle (frontend/dist)
+build:
+	cd backend && go build -ldflags "-X main.revision=$(GIT_BRANCH)-$(GIT_SHA)" -o rest ./cmd/rest
+	cd frontend && bun run build

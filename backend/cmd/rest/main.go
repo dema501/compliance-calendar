@@ -18,10 +18,9 @@ import (
 	"compliance-calendar/internal/server"
 )
 
-const appName = "COMPLIANCE-CALENDAR"
-
 var (
 	opts     cfg.Rest
+	appName  = "compliance-calendar"
 	revision = "1.0.0"
 )
 
