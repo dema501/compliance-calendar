@@ -1,0 +1,8 @@
+bin/
+rest
+server
+*.test
+*.out
+coverage.txt
+.env
+.env.*

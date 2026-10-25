@@ -1,0 +1,4 @@
+Makefile
+Dockerfile
+dist/
+k8s/

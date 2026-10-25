@@ -1,0 +1,9 @@
+*.test
+*.out
+.idea
+.zed
+.DS_Store
+*.gpg
+*.json
+doc/
+wireframes/
