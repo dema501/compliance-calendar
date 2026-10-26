@@ -37,6 +37,11 @@ services:
       - ./frontend/dist:/var/www/dist
     ports:
       - "3000:8080"
+    # Apple container's gateway DNS can be unavailable (e.g. under some VPNs), and the
+    # reproxy image has no shell for container-compose's /etc/hosts patching, so pin
+    # `backend` to the host, where the backend port is published. Works on Docker too.
+    extra_hosts:
+      - "backend:host-gateway"
     depends_on:
       backend:
         condition: service_healthy

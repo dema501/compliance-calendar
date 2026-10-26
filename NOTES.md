@@ -12,9 +12,12 @@ _Participant A1001, October 2026 (`AS_OF=2026-10-21`): met/unmet days with wear 
 make dev
 # Or directly with Apple container-compose:
 container system start
+sudo container system dns create compliance-calendar  # one-time
 cd frontend && bun run build && cd ..
-AS_OF=2026-10-21 container-compose up --build
+container-compose up --build
 ```
+
+Apple `container` has no inter-container DNS until a domain named after the compose project is registered, so without the one-time `dns create` step the frontend can't resolve `backend`. `container-compose` also ignores shell variables in `environment:`; `AS_OF` and `DEBUG` come from `.env` (Docker Compose reads the same file), so change the date there.
 
 - **Frontend UI (SPA + `/api` reverse proxy)**: [http://localhost:3000](http://localhost:3000) (redirects `/` → `/participants/A1001`)
 - **Backend API**: [http://localhost:8080/api/studies/alpha/participants/A1001/calendar?month=2026-10](http://localhost:8080/api/studies/alpha/participants/A1001/calendar?month=2026-10)
