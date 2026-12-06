@@ -1,22 +1,66 @@
--- Seed Study Alpha participants and daily wear/sync records from seed/*.json.
+-- Seed normalized Study Alpha tables (studies, sites, devices, participants, device_assignments, daily_records).
 
-INSERT INTO compliance.participants (participant_id, device_id, site, enrolled_on)
+INSERT INTO compliance.studies (study_id, name)
 VALUES
-    ('A1000', 'watch-x8.QX7M429TSLN', 'Site 1', '2026-09-20'),
-    ('A1001', 'watch-x8.QX7M42RJ2KR', 'Site 1', '2026-09-20'),
-    ('A1002', 'watch-x8.ZP3104KMVA', 'Site 1', '2026-09-01'),
-    ('A1003', 'watch-x8.ZP3105WQDE', 'Site 1', '2026-09-01'),
-    ('A1004', 'watch-x8.ZP3106HTBN', 'Site 2', '2026-09-15'),
-    ('A1005', NULL, 'Site 2', '2026-09-15'),
-    ('A1006', 'watch-x8.ZP3108CLRU', 'Site 2', '2026-09-15'),
-    ('A1007', 'watch-x8.ZP3109YFOS', 'Site 3', '2026-10-19'),
-    ('A1008', 'watch-x8.ZP3110GXJT', 'Site 3', '2026-09-10'),
-    ('A1009', 'watch-x8.ZP3111NMAB', 'Site 3', '2026-09-10'),
-    ('A1010', 'watch-x8.ZP3112PQWL', 'Site 1', '2026-09-10'),
-    ('A1011', 'watch-x8.ZP3113VDEK', 'Site 2', '2026-09-01'),
-    ('A1012', 'watch-x8.ZP3114SRHC', 'Site 3', '2026-09-01'),
-    ('A1013', NULL, 'Site 1', '2026-10-20')
+    ('alpha', 'Study Alpha')
+ON CONFLICT (study_id) DO NOTHING;
+
+INSERT INTO compliance.sites (study_id, site_id)
+VALUES
+    ('alpha', 'Site 1'),
+    ('alpha', 'Site 2'),
+    ('alpha', 'Site 3')
+ON CONFLICT (study_id, site_id) DO NOTHING;
+
+INSERT INTO compliance.devices (device_id, model)
+VALUES
+    ('watch-x8.QX7M429TSLN', 'watch-x8'),
+    ('watch-x8.QX7M42RJ2KR', 'watch-x8'),
+    ('watch-x8.ZP3104KMVA', 'watch-x8'),
+    ('watch-x8.ZP3105WQDE', 'watch-x8'),
+    ('watch-x8.ZP3106HTBN', 'watch-x8'),
+    ('watch-x8.ZP3108CLRU', 'watch-x8'),
+    ('watch-x8.ZP3109YFOS', 'watch-x8'),
+    ('watch-x8.ZP3110GXJT', 'watch-x8'),
+    ('watch-x8.ZP3111NMAB', 'watch-x8'),
+    ('watch-x8.ZP3112PQWL', 'watch-x8'),
+    ('watch-x8.ZP3113VDEK', 'watch-x8'),
+    ('watch-x8.ZP3114SRHC', 'watch-x8')
+ON CONFLICT (device_id) DO NOTHING;
+
+INSERT INTO compliance.participants (participant_id, study_id, site_id, enrolled_on)
+VALUES
+    ('A1000', 'alpha', 'Site 1', '2026-09-20'),
+    ('A1001', 'alpha', 'Site 1', '2026-09-20'),
+    ('A1002', 'alpha', 'Site 1', '2026-09-01'),
+    ('A1003', 'alpha', 'Site 1', '2026-09-01'),
+    ('A1004', 'alpha', 'Site 2', '2026-09-15'),
+    ('A1005', 'alpha', 'Site 2', '2026-09-15'),
+    ('A1006', 'alpha', 'Site 2', '2026-09-15'),
+    ('A1007', 'alpha', 'Site 3', '2026-10-19'),
+    ('A1008', 'alpha', 'Site 3', '2026-09-10'),
+    ('A1009', 'alpha', 'Site 3', '2026-09-10'),
+    ('A1010', 'alpha', 'Site 1', '2026-09-10'),
+    ('A1011', 'alpha', 'Site 2', '2026-09-01'),
+    ('A1012', 'alpha', 'Site 3', '2026-09-01'),
+    ('A1013', 'alpha', 'Site 1', '2026-10-20')
 ON CONFLICT (participant_id) DO NOTHING;
+
+INSERT INTO compliance.device_assignments (participant_id, device_id, assigned_on, returned_on)
+VALUES
+    ('A1000', 'watch-x8.QX7M429TSLN', '2026-09-20', NULL),
+    ('A1001', 'watch-x8.QX7M42RJ2KR', '2026-09-20', NULL),
+    ('A1002', 'watch-x8.ZP3104KMVA', '2026-09-01', NULL),
+    ('A1003', 'watch-x8.ZP3105WQDE', '2026-09-01', NULL),
+    ('A1004', 'watch-x8.ZP3106HTBN', '2026-09-15', NULL),
+    ('A1006', 'watch-x8.ZP3108CLRU', '2026-09-15', NULL),
+    ('A1007', 'watch-x8.ZP3109YFOS', '2026-10-19', NULL),
+    ('A1008', 'watch-x8.ZP3110GXJT', '2026-09-10', NULL),
+    ('A1009', 'watch-x8.ZP3111NMAB', '2026-09-10', NULL),
+    ('A1010', 'watch-x8.ZP3112PQWL', '2026-09-10', NULL),
+    ('A1011', 'watch-x8.ZP3113VDEK', '2026-09-01', NULL),
+    ('A1012', 'watch-x8.ZP3114SRHC', '2026-09-01', NULL)
+ON CONFLICT (participant_id, device_id, assigned_on) DO NOTHING;
 
 INSERT INTO compliance.daily_records (participant_id, record_date, wear_hours, sync_count)
 VALUES

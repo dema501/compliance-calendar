@@ -101,9 +101,11 @@ func (s *PostgresStore) GetParticipant(participantID string) (Participant, bool)
 	var p Participant
 	err := s.pool.QueryRow(
 		ctx,
-		`SELECT participant_id, device_id, site, enrolled_on
-		 FROM compliance.participants
-		 WHERE participant_id = $1`,
+		`SELECT p.participant_id, da.device_id, p.site_id, p.enrolled_on
+		 FROM compliance.participants p
+		 LEFT JOIN compliance.device_assignments da
+		   ON da.participant_id = p.participant_id AND da.returned_on IS NULL
+		 WHERE p.participant_id = $1`,
 		participantID,
 	).Scan(&p.ParticipantID, &p.DeviceID, &p.Site, &p.EnrolledOn)
 	if err != nil {
@@ -129,9 +131,11 @@ func (s *PostgresStore) ListParticipants() []Participant {
 
 	rows, err := s.pool.Query(
 		ctx,
-		`SELECT participant_id, device_id, site, enrolled_on
-		 FROM compliance.participants
-		 ORDER BY participant_id ASC`,
+		`SELECT p.participant_id, da.device_id, p.site_id, p.enrolled_on
+		 FROM compliance.participants p
+		 LEFT JOIN compliance.device_assignments da
+		   ON da.participant_id = p.participant_id AND da.returned_on IS NULL
+		 ORDER BY p.participant_id ASC`,
 	)
 	if err != nil {
 		s.logger.Warn("postgres ListParticipants failed", slog.String("error", err.Error()))

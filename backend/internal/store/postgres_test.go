@@ -22,13 +22,17 @@ func TestValidateEmbeddedMigrations(t *testing.T) {
 
 	upSQL, err := fs.ReadFile(migrations.FS, "000002_seed_study_alpha.up.sql")
 	require.NoError(t, err)
-	assert.Contains(t, string(upSQL), "('A1001', 'watch-x8.QX7M42RJ2KR', 'Site 1', '2026-09-20')")
-	assert.Contains(t, string(upSQL), "('A1005', NULL, 'Site 2', '2026-09-15')")
+	assert.Contains(t, string(upSQL), "('alpha', 'Study Alpha')")
+	assert.Contains(t, string(upSQL), "('watch-x8.QX7M42RJ2KR', 'watch-x8')")
+	assert.Contains(t, string(upSQL), "('A1001', 'alpha', 'Site 1', '2026-09-20')")
+	assert.Contains(t, string(upSQL), "('A1001', 'watch-x8.QX7M42RJ2KR', '2026-09-20', NULL)")
+	assert.NotContains(t, string(upSQL), "('A1005', 'watch-")
 
 	downSQL, err := fs.ReadFile(migrations.FS, "000002_seed_study_alpha.down.sql")
 	require.NoError(t, err)
-	assert.Contains(t, string(downSQL), "'A1001'")
-	assert.Contains(t, string(downSQL), "'A1013'")
+	assert.Contains(t, string(downSQL), "DELETE FROM compliance.devices")
+	assert.Contains(t, string(downSQL), "DELETE FROM compliance.sites")
+	assert.Contains(t, string(downSQL), "DELETE FROM compliance.studies")
 }
 
 func TestNewPostgresStore_RejectsEmptyOrInvalidURL(t *testing.T) {
