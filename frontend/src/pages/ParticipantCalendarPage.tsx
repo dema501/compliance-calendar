@@ -1,8 +1,14 @@
-import { AlertCircle, CalendarOff, RefreshCw, UserX } from "lucide-react";
+import { AlertCircle, CalendarOff, Lock, RefreshCw, UserX } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import {
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router";
 import {
   ApiError,
+  buildLoginUrl,
   type CalendarResponse,
   DEFAULT_AS_OF,
   fetchParticipantCalendar,
@@ -15,7 +21,7 @@ import { CalendarSkeleton } from "@/components/calendar/CalendarSkeleton";
 import { MonthNavigator } from "@/components/calendar/MonthNavigator";
 import { ParticipantHeader } from "@/components/calendar/ParticipantHeader";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -29,6 +35,7 @@ import { formatMonthTitle, monthFromDate } from "@/lib/calendar";
 export function ParticipantCalendarPage() {
   const { participantId = "A1001" } = useParams<{ participantId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const navigate = useNavigate();
 
   const [asOf, setAsOf] = useState<string>(DEFAULT_AS_OF);
@@ -116,9 +123,15 @@ export function ParticipantCalendarPage() {
     );
   };
 
+  const isUnauthorized =
+    error instanceof ApiError &&
+    (error.status === 401 || error.code === "UNAUTHORIZED");
+
   const isNotFound =
     error instanceof ApiError &&
     (error.status === 404 || error.code === "PARTICIPANT_NOT_FOUND");
+
+  const loginUrl = buildLoginUrl(`${location.pathname}${location.search}`);
 
   const knownParticipantSite =
     calendar?.site ??
@@ -146,6 +159,35 @@ export function ParticipantCalendarPage() {
 
         {/* Loading State */}
         {isLoading && <CalendarSkeleton />}
+
+        {/* 401 Sign In Required State (Go BFF HttpOnly Cookie Auth) */}
+        {!isLoading && isUnauthorized && (
+          <Card className="mx-auto my-6 w-full max-w-lg border-[#E5E7EB]">
+            <CardHeader>
+              <div className="flex items-center gap-2.5 text-[#1F2937]">
+                <Lock className="size-5 shrink-0" />
+                <CardTitle>Sign in required</CardTitle>
+              </div>
+              <CardDescription>
+                Your clinical coordinator session is missing or has expired.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <p className="text-sm text-[#4B5563]">
+                Sign in with your study identity provider to view participant
+                compliance calendars.
+              </p>
+            </CardContent>
+            <CardFooter className="flex items-center justify-end gap-2">
+              <a
+                href={loginUrl}
+                className={buttonVariants({ variant: "default" })}
+              >
+                Sign in
+              </a>
+            </CardFooter>
+          </Card>
+        )}
 
         {/* 404 Participant Not Found State */}
         {!isLoading && isNotFound && (
@@ -187,7 +229,7 @@ export function ParticipantCalendarPage() {
         )}
 
         {/* Generic / 400 Invalid Month Error State */}
-        {!isLoading && error && !isNotFound && (
+        {!isLoading && error && !isNotFound && !isUnauthorized && (
           <Alert variant="destructive" className="my-4">
             <AlertCircle className="size-4" />
             <AlertTitle>Unable to load compliance calendar</AlertTitle>

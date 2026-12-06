@@ -374,6 +374,40 @@ describe("ParticipantCalendarPage stale-request cancellation & 404 state", () =>
 
     expect(await findByText("Participant not found")).toBeTruthy();
   });
+
+  it("renders a Sign in required card linking to /auth/login on 401 without Bearer headers", async () => {
+    let seenAuthHeader: string | null = null;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (input instanceof Request) {
+        seenAuthHeader = input.headers.get("Authorization");
+      }
+      return new Response(
+        JSON.stringify({
+          error: "authentication required",
+          code: "UNAUTHORIZED",
+        }),
+        { status: 401, headers: { "Content-Type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const { findByText, getByRole } = render(
+      <MemoryRouter initialEntries={["/participants/A1001?month=2026-10"]}>
+        <Routes>
+          <Route
+            path="/participants/:participantId"
+            element={<ParticipantCalendarPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await findByText("Sign in required")).toBeTruthy();
+    const link = getByRole("link", { name: "Sign in" }) as HTMLAnchorElement;
+    expect(link.getAttribute("href")).toBe(
+      "/auth/login?return_to=%2Fparticipants%2FA1001%3Fmonth%3D2026-10",
+    );
+    expect(seenAuthHeader).toBeNull();
+  });
 });
 
 describe("ParticipantHeader switcher", () => {

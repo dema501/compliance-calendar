@@ -17,6 +17,10 @@ export default defineConfig({
         target: process.env.API_TARGET || "http://localhost:8080",
         changeOrigin: true,
       },
+      "/auth": {
+        target: process.env.API_TARGET || "http://localhost:8080",
+        changeOrigin: true,
+      },
       "/ping": {
         target: process.env.API_TARGET || "http://localhost:8080",
         changeOrigin: true,

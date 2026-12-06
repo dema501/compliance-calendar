@@ -1,4 +1,4 @@
-.PHONY: dev local-dev generate fmt check test build
+.PHONY: dev dev-auth local-dev generate fmt check test build security-check
 
 AS_OF ?= 2026-10-21
 GIT_BRANCH ?= $(shell git rev-parse --abbrev-ref HEAD 2>/dev/null || echo local)
@@ -48,3 +48,14 @@ test:
 build:
 	cd backend && go build -ldflags "-X main.revision=$(GIT_BRANCH)-$(GIT_SHA)" -o rest ./cmd/rest
 	cd frontend && bun run build
+
+## Start full stack with ZITADEL + OpenFGA auth profile enabled
+dev-auth:
+	cd frontend && bun run build
+	AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) --profile auth up --build
+
+## Run static security & supply-chain checks (govulncheck, fga model test, bun audit)
+security-check:
+	@if command -v govulncheck >/dev/null 2>&1; then (cd backend && govulncheck ./...); else echo "govulncheck not installed; skipping"; fi
+	@if command -v fga >/dev/null 2>&1; then fga model test --tests deploy/openfga/model.test.yaml; else echo "fga CLI not installed; skipping"; fi
+	cd frontend && bun audit

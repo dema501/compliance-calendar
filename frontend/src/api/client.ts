@@ -37,8 +37,24 @@ const defaultOrigin =
 
 export const apiClient = createClient<paths>({
   baseUrl: `${defaultOrigin}${STUDIES_BASE_PATH}`,
+  credentials: "include",
   fetch: (request) => globalThis.fetch(request),
 });
+
+/** Builds the same-origin Go BFF login URL preserving the current relative route. */
+export function buildLoginUrl(returnTo: string): string {
+  const safePath =
+    returnTo.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/";
+  return `/auth/login?return_to=${encodeURIComponent(safePath)}`;
+}
+
+/** Ends the HttpOnly BFF session via same-origin POST /auth/logout. */
+export async function logoutSession(): Promise<void> {
+  await globalThis.fetch(`${defaultOrigin}/auth/logout`, {
+    method: "POST",
+    credentials: "include",
+  });
+}
 
 export interface CalendarFetchResult {
   data: CalendarResponse;
