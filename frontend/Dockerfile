@@ -7,6 +7,12 @@ COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 
 COPY . .
+
+ARG GIT_BRANCH=local
+ARG GIT_SHA=unknown
+ENV GIT_BRANCH=${GIT_BRANCH} \
+    GIT_SHA=${GIT_SHA}
+
 RUN bun run build
 
 # Stage 2: Serve static SPA (/var/www/dist) + reverse-proxy /api/* via umputun/reproxy

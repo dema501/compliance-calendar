@@ -116,6 +116,9 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        GIT_BRANCH: "${GIT_BRANCH:-local}"
+        GIT_SHA: "${GIT_SHA:-unknown}"
     environment:
       LISTEN: "0.0.0.0:8080"
       STATIC_ENABLED: "true"

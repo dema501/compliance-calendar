@@ -7,7 +7,7 @@ COMPOSE ?= $(shell command -v container-compose >/dev/null 2>&1 && echo "contain
 
 ## Start full stack with Apple container-compose or Docker Compose (Backend :8080 + Reproxy SPA :3000)
 dev:
-	cd frontend && bun run build
+	cd frontend && GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) bun run build
 	@if [ "$(COMPOSE)" = "container-compose" ]; then \
 		container system status >/dev/null 2>&1 || container system start; \
 		container image delete compliance-calendar-backend:local compliance-calendar-frontend:local >/dev/null 2>&1 || true; \
@@ -17,6 +17,8 @@ dev:
 			--build-arg GIT_SHA=$(GIT_SHA) \
 			-t compliance-calendar-backend:local ./backend; \
 		container build --dns 1.1.1.1 --dns 8.8.8.8 \
+			--build-arg GIT_BRANCH=$(GIT_BRANCH) \
+			--build-arg GIT_SHA=$(GIT_SHA) \
 			-t compliance-calendar-frontend:local ./frontend; \
 		AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) up; \
 	else \
@@ -53,11 +55,11 @@ test:
 ## Build production Backend binary and Frontend static bundle (frontend/dist)
 build:
 	cd backend && go build -ldflags "-X main.revision=$(GIT_BRANCH)-$(GIT_SHA)" -o rest ./cmd/rest
-	cd frontend && bun run build
+	cd frontend && GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) bun run build
 
 ## Start full stack with ZITADEL + OpenFGA auth profile enabled
 dev-auth:
-	cd frontend && bun run build
+	cd frontend && GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) bun run build
 	@if [ "$(COMPOSE)" = "container-compose" ]; then \
 		container system status >/dev/null 2>&1 || container system start; \
 		container image delete compliance-calendar-backend:local compliance-calendar-frontend:local >/dev/null 2>&1 || true; \
@@ -67,6 +69,8 @@ dev-auth:
 			--build-arg GIT_SHA=$(GIT_SHA) \
 			-t compliance-calendar-backend:local ./backend; \
 		container build --dns 1.1.1.1 --dns 8.8.8.8 \
+			--build-arg GIT_BRANCH=$(GIT_BRANCH) \
+			--build-arg GIT_SHA=$(GIT_SHA) \
 			-t compliance-calendar-frontend:local ./frontend; \
 		AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) --profile auth up; \
 	else \
