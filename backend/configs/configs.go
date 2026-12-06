@@ -38,11 +38,27 @@ type Limits struct {
 	BacklogTimeout            time.Duration `long:"backlog-timeout" env:"BACKLOG_TIMEOUT" default:"2s" description:"max time a request waits in the concurrency backlog before 503"`
 }
 
+// OpenFGA wraps gRPC authorization settings. Leaving GRPCAddr empty keeps AllowAll (default README mode).
+type OpenFGA struct {
+	GRPCAddr   string        `long:"grpc-addr" env:"GRPC_ADDR" description:"OpenFGA gRPC address (e.g. openfga:8081); empty disables OpenFGA"`
+	StoreID    string        `long:"store-id" env:"STORE_ID" description:"OpenFGA store ID"`
+	ModelID    string        `long:"model-id" env:"MODEL_ID" description:"optional OpenFGA authorization model ID"`
+	APIToken   string        `long:"api-token" env:"API_TOKEN" description:"optional pre-shared API token for OpenFGA gRPC"`
+	RPCTimeout time.Duration `long:"rpc-timeout" env:"RPC_TIMEOUT" default:"2s" description:"per-RPC deadline for OpenFGA checks"`
+	CacheTTL   time.Duration `long:"cache-ttl" env:"CACHE_TTL" default:"10s" description:"bounded in-memory TTL for OpenFGA check decisions"`
+}
+
+// Enabled reports whether OpenFGA gRPC authorization is configured.
+func (o OpenFGA) Enabled() bool {
+	return o.GRPCAddr != ""
+}
+
 // Rest wraps CLI and environment options for the REST server.
 type Rest struct {
 	Listen   string   `short:"l" long:"listen" env:"LISTEN" default:":8080" description:"listen on host:port"`
 	AsOf     string   `long:"as-of" env:"AS_OF" default:"2026-10-21" description:"reference today date in YYYY-MM-DD format"`
 	SeedDir  string   `long:"seed-dir" env:"SEED_DIR" default:"../seed" description:"directory containing participants.json and daily.json"`
+	OpenFGA  OpenFGA  `group:"openfga" namespace:"openfga" env-namespace:"OPENFGA"`
 	Limits   Limits   `group:"limits" namespace:"limits" env-namespace:"LIMITS"`
 	AppInfo  AppInfo  `group:"app" namespace:"app" env-namespace:"APP"`
 	Cors     Cors     `group:"cors" namespace:"cors" env-namespace:"CORS"`

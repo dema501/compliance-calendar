@@ -1,0 +1,109 @@
+name: Participant Compliance Calendar Authorization Policy Tests
+model_file: ./model.fga
+
+tuples:
+  # Link sites to their parent study (prevents cross-study/site Cartesian escalation)
+  - user: study:alpha
+    relation: study
+    object: site:alpha/Site 1
+  - user: study:alpha
+    relation: study
+    object: site:alpha/Site 2
+  - user: study:alpha
+    relation: study
+    object: site:alpha/Site 3
+  - user: study:beta
+    relation: study
+    object: site:beta/Site 2
+
+  # Study admin on alpha -> inherits view on all alpha sites, NOT beta
+  - user: user:admin1
+    relation: admin
+    object: study:alpha
+
+  # Coordinator alice: Site 1 in alpha, Site 2 in beta (MUST NOT access Site 2 in alpha)
+  - user: user:alice
+    relation: coordinator
+    object: study:alpha
+  - user: user:alice
+    relation: coordinator
+    object: site:alpha/Site 1
+  - user: user:alice
+    relation: coordinator
+    object: study:beta
+  - user: user:alice
+    relation: coordinator
+    object: site:beta/Site 2
+
+  # Time-bounded monitor bob on alpha Site 2 (ABAC condition)
+  - user: user:bob
+    relation: monitor
+    object: study:alpha
+    condition:
+      name: non_expired_grant
+      context:
+        expires_at: "2026-10-31T23:59:59Z"
+  - user: user:bob
+    relation: monitor
+    object: site:alpha/Site 2
+    condition:
+      name: non_expired_grant
+      context:
+        expires_at: "2026-10-31T23:59:59Z"
+
+tests:
+  - name: Study admin inherits all sites in alpha but not beta
+    check:
+      - user: user:admin1
+        object: study:alpha
+        assertions:
+          view: true
+      - user: user:admin1
+        object: site:alpha/Site 1
+        assertions:
+          view: true
+      - user: user:admin1
+        object: site:alpha/Site 2
+        assertions:
+          view: true
+      - user: user:admin1
+        object: site:beta/Site 2
+        assertions:
+          view: false
+
+  - name: Cartesian product regression (alice has alpha/Site 1 and beta/Site 2, NOT alpha/Site 2)
+    check:
+      - user: user:alice
+        object: study:alpha
+        assertions:
+          view: true
+      - user: user:alice
+        object: site:alpha/Site 1
+        assertions:
+          view: true
+      - user: user:alice
+        object: site:alpha/Site 2
+        assertions:
+          view: false
+      - user: user:alice
+        object: site:beta/Site 2
+        assertions:
+          view: true
+
+  - name: ABAC time-bounded monitor grant active before expiry
+    check:
+      - user: user:bob
+        object: site:alpha/Site 2
+        context:
+          current_time: "2026-10-21T12:00:00Z"
+        assertions:
+          view: true
+
+  - name: ABAC time-bounded monitor grant denied after expiry
+    check:
+      - user: user:bob
+        object: site:alpha/Site 2
+        context:
+          current_time: "2026-11-01T00:00:00Z"
+        assertions:
+          view: false

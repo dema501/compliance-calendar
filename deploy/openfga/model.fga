@@ -1,0 +1,22 @@
+model
+  schema 1.1
+
+type user
+
+type study
+  relations
+    define admin: [user]
+    define coordinator: [user]
+    define monitor: [user with non_expired_grant]
+    define view: admin or coordinator or monitor
+
+type site
+  relations
+    define study: [study]
+    define coordinator: [user]
+    define monitor: [user with non_expired_grant]
+    define view: coordinator or monitor or admin from study
+
+condition non_expired_grant(current_time: timestamp, expires_at: timestamp) {
+  current_time < expires_at
+}

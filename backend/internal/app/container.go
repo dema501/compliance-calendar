@@ -39,9 +39,22 @@ func NewInjector(opts cfg.Rest) do.Injector {
 		return store.NewSeedStore(conf.SeedDir)
 	})
 
-	// Resource-level Authorizer seam (OpenFGA / SpiceDB gRPC plugs in here in Phase 1).
-	do.Provide(injector, func(do.Injector) (auth.Authorizer, error) {
-		return auth.AllowAll{}, nil
+	// Resource-level Authorizer seam: uses OpenFGA over gRPC when OPENFGA_GRPC_ADDR is set,
+	// otherwise falls back to AllowAll for the default unauthenticated README mode.
+	do.Provide(injector, func(i do.Injector) (auth.Authorizer, error) {
+		conf := do.MustInvoke[cfg.Rest](i)
+		if !conf.OpenFGA.Enabled() {
+			return auth.AllowAll{}, nil
+		}
+		logger := do.MustInvoke[*slog.Logger](i)
+		return auth.NewOpenFGAAuthorizer(auth.OpenFGAConfig{
+			GRPCAddr:   conf.OpenFGA.GRPCAddr,
+			StoreID:    conf.OpenFGA.StoreID,
+			ModelID:    conf.OpenFGA.ModelID,
+			APIToken:   conf.OpenFGA.APIToken,
+			RPCTimeout: conf.OpenFGA.RPCTimeout,
+			CacheTTL:   conf.OpenFGA.CacheTTL,
+		}, logger)
 	})
 
 	do.Provide(injector, func(i do.Injector) (*api.RestHandler, error) {
