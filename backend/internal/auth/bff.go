@@ -9,7 +9,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -269,11 +272,10 @@ func (h *BFFHandler) handleCallback(w http.ResponseWriter, r *http.Request) {
 	_ = idToken.Claims(&claims)
 
 	role := claims.Role
-	if role == "" {
-		for k := range claims.ZitadelRoles {
-			role = k
-			break
-		}
+	if role == "" && len(claims.ZitadelRoles) > 0 {
+		// Sort role keys deterministically (SA-04: avoid Go map iteration randomness).
+		sortedRoles := slices.Sorted(maps.Keys(claims.ZitadelRoles))
+		role = sortedRoles[0]
 	}
 
 	if err := h.sessions.WriteSession(w, Principal{
@@ -288,15 +290,32 @@ func (h *BFFHandler) handleCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *BFFHandler) handleLogout(w http.ResponseWriter, r *http.Request) {
-	// Reject cross-site POST logout attempts (CSRF defense).
-	if secFetch := r.Header.Get("Sec-Fetch-Site"); secFetch != "" && secFetch != "same-origin" && secFetch != "none" {
+	// Fail-closed CSRF defense (SA-03): require same-origin Sec-Fetch-Site OR matching Origin host.
+	if !isSameOriginPost(r) {
 		h.writeAuthError(w, r, http.StatusForbidden, "CSRF_REJECTED", "cross-site logout rejected")
 		return
 	}
 
+	// Revoke session ID server-side in bounded denylist (SA-02) before expiring browser cookie.
+	h.sessions.RevokeRequest(r)
 	h.sessions.ClearSession(w)
 	render.Status(r, http.StatusOK)
 	render.JSON(w, r, map[string]bool{"ok": true})
+}
+
+func isSameOriginPost(r *http.Request) bool {
+	if secFetch := r.Header.Get("Sec-Fetch-Site"); secFetch != "" {
+		return secFetch == "same-origin" || secFetch == "none"
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return false
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	return strings.EqualFold(parsed.Host, r.Host)
 }
 
 func (h *BFFHandler) handleMe(w http.ResponseWriter, r *http.Request) {

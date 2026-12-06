@@ -28,11 +28,13 @@ type dailyEntry struct {
 	SyncCount     int     `json:"syncCount"`
 }
 
-// Store defines the read-only repository contract for participant and daily data.
+const defaultSeedStudyID = "alpha"
+
+// Store defines the read-only repository contract for study-scoped participant and daily data.
 type Store interface {
-	GetParticipant(participantID string) (Participant, bool)
-	ListParticipants() []Participant
-	GetDailyRecords(participantID string) map[string]compliance.DailyRecord
+	GetParticipant(studyID, participantID string) (Participant, bool)
+	ListParticipants(studyID string) []Participant
+	GetDailyRecords(studyID, participantID string) map[string]compliance.DailyRecord
 }
 
 // SeedStore holds immutable in-memory maps loaded from seed JSON files.
@@ -105,9 +107,9 @@ func NewSeedStore(seedDir string) (*SeedStore, error) {
 	}, nil
 }
 
-// GetParticipant returns a participant by ID if present.
-func (s *SeedStore) GetParticipant(participantID string) (Participant, bool) {
-	if s == nil {
+// GetParticipant returns a participant by study and ID if present.
+func (s *SeedStore) GetParticipant(studyID, participantID string) (Participant, bool) {
+	if s == nil || !strings.EqualFold(studyID, defaultSeedStudyID) {
 		return Participant{}, false
 	}
 	p, ok := s.participantsByID[participantID]
@@ -117,9 +119,9 @@ func (s *SeedStore) GetParticipant(participantID string) (Participant, bool) {
 	return cloneParticipant(p), true
 }
 
-// ListParticipants returns a defensive copy of all participants sorted by ID.
-func (s *SeedStore) ListParticipants() []Participant {
-	if s == nil {
+// ListParticipants returns a defensive copy of all participants in studyID sorted by ID.
+func (s *SeedStore) ListParticipants(studyID string) []Participant {
+	if s == nil || !strings.EqualFold(studyID, defaultSeedStudyID) {
 		return nil
 	}
 	out := make([]Participant, len(s.participantsOrdered))
@@ -129,9 +131,9 @@ func (s *SeedStore) ListParticipants() []Participant {
 	return out
 }
 
-// GetDailyRecords returns a defensive copy of the date-indexed daily records for a participant.
-func (s *SeedStore) GetDailyRecords(participantID string) map[string]compliance.DailyRecord {
-	if s == nil {
+// GetDailyRecords returns a defensive copy of the date-indexed daily records for a participant in studyID.
+func (s *SeedStore) GetDailyRecords(studyID, participantID string) map[string]compliance.DailyRecord {
+	if s == nil || !strings.EqualFold(studyID, defaultSeedStudyID) {
 		return nil
 	}
 	src := s.dailyByParticipant[participantID]

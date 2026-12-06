@@ -155,6 +155,13 @@ func TestSecurityHeaders(t *testing.T) {
 	assert.Equal(t, "strict-origin-when-cross-origin", recAPI.Header().Get("Referrer-Policy"))
 	assert.Equal(t, "no-store", recAPI.Header().Get("Cache-Control"))
 
+	recAuth := httptest.NewRecorder()
+	router.ServeHTTP(recAuth, httptest.NewRequest(http.MethodGet, "/auth/me", nil))
+	require.Equal(t, http.StatusOK, recAuth.Code)
+	assert.Equal(t, "nosniff", recAuth.Header().Get("X-Content-Type-Options"))
+	assert.Equal(t, "DENY", recAuth.Header().Get("X-Frame-Options"))
+	assert.Equal(t, "no-store", recAuth.Header().Get("Cache-Control"))
+
 	recPing := httptest.NewRecorder()
 	router.ServeHTTP(recPing, httptest.NewRequest(http.MethodGet, "/ping", nil))
 	require.Equal(t, http.StatusOK, recPing.Code)

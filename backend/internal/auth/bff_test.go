@@ -41,6 +41,7 @@ func TestCookieSessionAuthenticator_SecurityProperties(t *testing.T) {
 		Now:    func() time.Time { return now },
 	})
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = sessions.Shutdown() })
 
 	// WriteSession sets HttpOnly, Secure, SameSite=Lax cookie.
 	rec := httptest.NewRecorder()
@@ -150,7 +151,9 @@ func TestBFFHandler_FullPKCELoginCallbackMeLogoutAndCSRF(t *testing.T) {
 				"iat":   now.Unix(),
 				"exp":   now.Add(10 * time.Minute).Unix(),
 				"urn:zitadel:iam:org:project:roles": map[string]any{
+					"viewer":      map[string]any{"org1": "zitadel.test"},
 					"coordinator": map[string]any{"org1": "zitadel.test"},
+					"monitor":     map[string]any{"org1": "zitadel.test"},
 				},
 			})
 
@@ -171,6 +174,7 @@ func TestBFFHandler_FullPKCELoginCallbackMeLogoutAndCSRF(t *testing.T) {
 		Now:    func() time.Time { return now },
 	})
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = sessions.Shutdown() })
 
 	oauth2Cfg := &oauth2.Config{
 		ClientID:     "compliance-bff",
@@ -256,21 +260,51 @@ func TestBFFHandler_FullPKCELoginCallbackMeLogoutAndCSRF(t *testing.T) {
 	assert.Equal(t, "user:alice", meBody["subject"])
 	assert.Equal(t, "coordinator", meBody["role"])
 
-	// 5. Cross-site POST /auth/logout is rejected (CSRF protection).
-	recCSRF := httptest.NewRecorder()
-	reqCSRF := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
-	reqCSRF.Header.Set("Sec-Fetch-Site", "cross-site")
-	root.ServeHTTP(recCSRF, reqCSRF)
-	assert.Equal(t, http.StatusForbidden, recCSRF.Code)
+	// 5. Cross-site, headerless, and cross-origin POST /auth/logout are all rejected (fail-closed CSRF).
+	for _, tc := range []struct {
+		name         string
+		secFetchSite string
+		origin       string
+	}{
+		{name: "cross-site Sec-Fetch-Site", secFetchSite: "cross-site"},
+		{name: "missing both Sec-Fetch-Site and Origin"},
+		{name: "mismatched Origin without Sec-Fetch-Site", origin: "https://evil.example"},
+	} {
+		recCSRF := httptest.NewRecorder()
+		reqCSRF := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+		if tc.secFetchSite != "" {
+			reqCSRF.Header.Set("Sec-Fetch-Site", tc.secFetchSite)
+		}
+		if tc.origin != "" {
+			reqCSRF.Header.Set("Origin", tc.origin)
+		}
+		root.ServeHTTP(recCSRF, reqCSRF)
+		assert.Equal(t, http.StatusForbidden, recCSRF.Code, tc.name)
+	}
 
-	// 6. Same-origin POST /auth/logout succeeds and clears cc_session.
+	// 5b. Same-origin Origin header fallback (browsers without Sec-Fetch-Site) is allowed.
+	recOriginOK := httptest.NewRecorder()
+	reqOriginOK := httptest.NewRequest(http.MethodPost, "http://example.com/auth/logout", nil)
+	reqOriginOK.Header.Set("Origin", "http://example.com")
+	root.ServeHTTP(recOriginOK, reqOriginOK)
+	require.Equal(t, http.StatusOK, recOriginOK.Code)
+
+	// 6. Same-origin POST /auth/logout succeeds, clears cc_session, and revokes the session ID server-side.
 	recLogout := httptest.NewRecorder()
 	reqLogout := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
 	reqLogout.Header.Set("Sec-Fetch-Site", "same-origin")
+	reqLogout.AddCookie(sessionCookie)
 	root.ServeHTTP(recLogout, reqLogout)
 	require.Equal(t, http.StatusOK, recLogout.Code)
 	require.Len(t, recLogout.Result().Cookies(), 1)
 	assert.Equal(t, -1, recLogout.Result().Cookies()[0].MaxAge)
+
+	// 7. Replaying the logged-out cc_session cookie is rejected by the server-side revocation denylist.
+	recReplayed := httptest.NewRecorder()
+	reqReplayed := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
+	reqReplayed.AddCookie(sessionCookie)
+	root.ServeHTTP(recReplayed, reqReplayed)
+	assert.Equal(t, http.StatusUnauthorized, recReplayed.Code)
 }
 
 func TestBFFHandler_OpenRedirectSanitization(t *testing.T) {
@@ -278,6 +312,7 @@ func TestBFFHandler_OpenRedirectSanitization(t *testing.T) {
 
 	sessions, err := auth.NewCookieSessionAuthenticator(auth.CookieSessionConfig{Secret: testCookieSecret})
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = sessions.Shutdown() })
 
 	oauth2Cfg := &oauth2.Config{
 		ClientID:    "compliance-bff",

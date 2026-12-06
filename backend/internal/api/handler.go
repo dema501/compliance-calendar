@@ -120,7 +120,7 @@ func (h *RestHandler) GetParticipantCalendar(
 
 	// A participant the caller may not see answers exactly like a missing one,
 	// so IDs at other sites cannot be enumerated (OWASP API1, BOLA).
-	participant, ok := h.store.GetParticipant(participantID)
+	participant, ok := h.store.GetParticipant(supportedStudyID, participantID)
 	if ok {
 		ok = h.authorizer.CanViewParticipant(r.Context(), principal, auth.ParticipantResource{
 			StudyID:       supportedStudyID,
@@ -149,7 +149,7 @@ func (h *RestHandler) GetParticipantCalendar(
 		return
 	}
 
-	recordsByDate := h.store.GetDailyRecords(participantID)
+	recordsByDate := h.store.GetDailyRecords(supportedStudyID, participantID)
 	evaluatedDays, err := compliance.BuildMonthCalendar(month, h.asOf, recordsByDate)
 	if err != nil {
 		if errors.Is(err, compliance.ErrInvalidMonth) {
@@ -207,7 +207,7 @@ func (h *RestHandler) ListParticipants(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 
-	raw := h.store.ListParticipants()
+	raw := h.store.ListParticipants(supportedStudyID)
 	summaries := make([]ParticipantSummary, 0, len(raw))
 	for _, p := range raw {
 		if !h.authorizer.CanViewParticipant(r.Context(), principal, auth.ParticipantResource{

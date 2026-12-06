@@ -13,6 +13,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/samber/hot"
 )
 
 const (
@@ -23,9 +25,11 @@ const (
 
 	minCookieSecretBytes = 32
 	maxCookieValueBytes  = 4096
+	revokedCacheCapacity = 50_000
 )
 
 type sessionPayload struct {
+	SID  string `json:"sid"`
 	Sub  string `json:"sub"`
 	Role string `json:"role,omitempty"`
 	Iat  int64  `json:"iat"`
@@ -103,12 +107,14 @@ type CookieSessionConfig struct {
 }
 
 // CookieSessionAuthenticator authenticates API requests locally in memory (~50us, 0 DB hits)
-// by decrypting and validating the AEAD-sealed HttpOnly BFF session cookie.
+// by decrypting and validating the AEAD-sealed HttpOnly BFF session cookie, while checking a
+// bounded in-memory revocation denylist populated on explicit logout.
 type CookieSessionAuthenticator struct {
 	codec      *CookieCodec
 	cookieName string
 	ttl        time.Duration
 	secure     bool
+	revoked    *hot.HotCache[string, struct{}]
 	now        func() time.Time
 }
 
@@ -133,13 +139,28 @@ func NewCookieSessionAuthenticator(conf CookieSessionConfig) (*CookieSessionAuth
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+
+	revoked := hot.NewHotCache[string, struct{}](hot.LRU, revokedCacheCapacity).
+		WithTTL(ttl).
+		WithJanitor().
+		Build()
+
 	return &CookieSessionAuthenticator{
 		codec:      codec,
 		cookieName: name,
 		ttl:        ttl,
 		secure:     conf.Secure,
+		revoked:    revoked,
 		now:        nowFn,
 	}, nil
+}
+
+// Shutdown stops the revocation cache janitor.
+func (a *CookieSessionAuthenticator) Shutdown() error {
+	if a != nil && a.revoked != nil {
+		a.revoked.StopJanitor()
+	}
+	return nil
 }
 
 // Codec exposes the underlying AEAD CookieCodec for auxiliary BFF cookies (e.g. login_tx).
@@ -147,7 +168,8 @@ func (a *CookieSessionAuthenticator) Codec() *CookieCodec {
 	return a.codec
 }
 
-// Authenticate decrypts the HttpOnly session cookie and verifies its expiry and subject.
+// Authenticate decrypts the HttpOnly session cookie, verifies its expiry and subject,
+// and rejects any session ID explicitly revoked on logout.
 func (a *CookieSessionAuthenticator) Authenticate(_ context.Context, r *http.Request) (Principal, error) {
 	cookie, err := r.Cookie(a.cookieName)
 	if err != nil {
@@ -157,12 +179,17 @@ func (a *CookieSessionAuthenticator) Authenticate(_ context.Context, r *http.Req
 	if err := a.codec.Open(a.cookieName, cookie.Value, &payload); err != nil {
 		return Principal{}, ErrUnauthenticated
 	}
-	if payload.Sub == "" {
+	if payload.Sub == "" || payload.SID == "" {
 		return Principal{}, ErrUnauthenticated
 	}
 	now := a.now().Unix()
 	if payload.Exp <= now {
 		return Principal{}, fmt.Errorf("%w: session expired", ErrUnauthenticated)
+	}
+	if a.revoked != nil {
+		if _, found, err := a.revoked.Get(payload.SID); err == nil && found {
+			return Principal{}, fmt.Errorf("%w: session revoked", ErrUnauthenticated)
+		}
 	}
 	return Principal{
 		Subject: payload.Sub,
@@ -170,13 +197,18 @@ func (a *CookieSessionAuthenticator) Authenticate(_ context.Context, r *http.Req
 	}, nil
 }
 
-// WriteSession seals p into an HttpOnly SameSite=Lax cookie on w.
+// WriteSession seals p with a fresh session ID into an HttpOnly SameSite=Lax cookie on w.
 func (a *CookieSessionAuthenticator) WriteSession(w http.ResponseWriter, p Principal) error {
 	if p.Subject == "" {
 		return errors.New("principal subject is required")
 	}
+	sid, err := randomToken(16)
+	if err != nil {
+		return fmt.Errorf("generate session ID: %w", err)
+	}
 	now := a.now()
 	val, err := a.codec.Seal(a.cookieName, sessionPayload{
+		SID:  sid,
 		Sub:  p.Subject,
 		Role: p.Role,
 		Iat:  now.Unix(),
@@ -195,6 +227,23 @@ func (a *CookieSessionAuthenticator) WriteSession(w http.ResponseWriter, p Princ
 		MaxAge:   int(a.ttl.Seconds()),
 	})
 	return nil
+}
+
+// RevokeRequest records the caller's current session ID in the bounded revocation denylist
+// so a previously copied cookie cannot be replayed after logout.
+func (a *CookieSessionAuthenticator) RevokeRequest(r *http.Request) {
+	if a == nil || a.revoked == nil || r == nil {
+		return
+	}
+	cookie, err := r.Cookie(a.cookieName)
+	if err != nil {
+		return
+	}
+	var payload sessionPayload
+	if err := a.codec.Open(a.cookieName, cookie.Value, &payload); err != nil || payload.SID == "" {
+		return
+	}
+	a.revoked.Set(payload.SID, struct{}{})
 }
 
 // ClearSession expires the session cookie on w.

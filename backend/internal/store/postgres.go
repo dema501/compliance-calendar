@@ -89,9 +89,9 @@ func (s *PostgresStore) Shutdown() error {
 	return nil
 }
 
-// GetParticipant returns a participant by ID from compliance.participants.
-func (s *PostgresStore) GetParticipant(participantID string) (Participant, bool) {
-	if s == nil || s.pool == nil || participantID == "" {
+// GetParticipant returns a participant by study code and participant code from compliance.participants.
+func (s *PostgresStore) GetParticipant(studyID, participantID string) (Participant, bool) {
+	if s == nil || s.pool == nil || studyID == "" || participantID == "" {
 		return Participant{}, false
 	}
 
@@ -103,12 +103,13 @@ func (s *PostgresStore) GetParticipant(participantID string) (Participant, bool)
 		ctx,
 		`SELECT p.code, d.serial_id, si.name, p.enrolled_on
 		 FROM compliance.participants p
+		 JOIN compliance.studies st ON st.id = p.study_id
 		 JOIN compliance.sites si ON si.id = p.site_id
 		 LEFT JOIN compliance.device_assignments da
 		   ON da.participant_id = p.id AND da.returned_on IS NULL
 		 LEFT JOIN compliance.devices d ON d.id = da.device_id
-		 WHERE p.code = $1`,
-		participantID,
+		 WHERE st.code = $1 AND p.code = $2`,
+		studyID, participantID,
 	).Scan(&p.ParticipantID, &p.DeviceID, &p.Site, &p.EnrolledOn)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -122,9 +123,9 @@ func (s *PostgresStore) GetParticipant(participantID string) (Participant, bool)
 	return p, true
 }
 
-// ListParticipants returns all participants ordered by participant_id from compliance.participants.
-func (s *PostgresStore) ListParticipants() []Participant {
-	if s == nil || s.pool == nil {
+// ListParticipants returns all participants in studyID ordered by participant code.
+func (s *PostgresStore) ListParticipants(studyID string) []Participant {
+	if s == nil || s.pool == nil || studyID == "" {
 		return nil
 	}
 
@@ -135,11 +136,14 @@ func (s *PostgresStore) ListParticipants() []Participant {
 		ctx,
 		`SELECT p.code, d.serial_id, si.name, p.enrolled_on
 		 FROM compliance.participants p
+		 JOIN compliance.studies st ON st.id = p.study_id
 		 JOIN compliance.sites si ON si.id = p.site_id
 		 LEFT JOIN compliance.device_assignments da
 		   ON da.participant_id = p.id AND da.returned_on IS NULL
 		 LEFT JOIN compliance.devices d ON d.id = da.device_id
+		 WHERE st.code = $1
 		 ORDER BY p.code ASC`,
+		studyID,
 	)
 	if err != nil {
 		s.logger.Warn("postgres ListParticipants failed", slog.String("error", err.Error()))
@@ -159,9 +163,9 @@ func (s *PostgresStore) ListParticipants() []Participant {
 	return out
 }
 
-// GetDailyRecords returns the date-indexed daily records for participantID from compliance.daily_records.
-func (s *PostgresStore) GetDailyRecords(participantID string) map[string]compliance.DailyRecord {
-	if s == nil || s.pool == nil || participantID == "" {
+// GetDailyRecords returns the date-indexed daily records for participantID in studyID.
+func (s *PostgresStore) GetDailyRecords(studyID, participantID string) map[string]compliance.DailyRecord {
+	if s == nil || s.pool == nil || studyID == "" || participantID == "" {
 		return nil
 	}
 
@@ -173,8 +177,9 @@ func (s *PostgresStore) GetDailyRecords(participantID string) map[string]complia
 		`SELECT dr.record_date, dr.wear_hours, dr.sync_count
 		 FROM compliance.daily_records dr
 		 JOIN compliance.participants p ON p.id = dr.participant_id
-		 WHERE p.code = $1`,
-		participantID,
+		 JOIN compliance.studies st ON st.id = p.study_id
+		 WHERE st.code = $1 AND p.code = $2`,
+		studyID, participantID,
 	)
 	if err != nil {
 		s.logger.Warn("postgres GetDailyRecords failed",

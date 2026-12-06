@@ -4,6 +4,7 @@ import (
 	"context"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -58,14 +59,38 @@ func TestPostgresStore_IntegrationWithSeedData(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ps.Shutdown() })
 
-	all := ps.ListParticipants()
+	all := ps.ListParticipants("alpha")
 	assert.Len(t, all, 14)
+	assert.Empty(t, ps.ListParticipants("beta"))
 
-	p, ok := ps.GetParticipant("A1001")
+	p, ok := ps.GetParticipant("alpha", "A1001")
 	require.True(t, ok)
 	assert.Equal(t, "Site 1", p.Site)
 
-	records := ps.GetDailyRecords("A1001")
+	_, ok = ps.GetParticipant("beta", "A1001")
+	assert.False(t, ok)
+
+	records := ps.GetDailyRecords("alpha", "A1001")
 	assert.NotEmpty(t, records)
 	assert.Equal(t, 18.0, records["2026-09-28"].WearHours)
+}
+
+func TestSeedStore_StudyScoping(t *testing.T) {
+	t.Parallel()
+
+	ss, err := store.NewSeedStore(filepath.Join("..", "..", "..", "seed"))
+	require.NoError(t, err)
+
+	assert.NotEmpty(t, ss.ListParticipants("alpha"))
+	assert.Empty(t, ss.ListParticipants("beta"))
+
+	p, ok := ss.GetParticipant("alpha", "A1001")
+	require.True(t, ok)
+	assert.Equal(t, "Site 1", p.Site)
+
+	_, ok = ss.GetParticipant("beta", "A1001")
+	assert.False(t, ok)
+
+	assert.NotEmpty(t, ss.GetDailyRecords("alpha", "A1001"))
+	assert.Empty(t, ss.GetDailyRecords("beta", "A1001"))
 }
