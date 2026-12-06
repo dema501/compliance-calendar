@@ -10,12 +10,17 @@ dev:
 	cd frontend && bun run build
 	@if [ "$(COMPOSE)" = "container-compose" ]; then \
 		container system status >/dev/null 2>&1 || container system start; \
-		if ! container builder status 2>/dev/null | grep -q running; then \
-			container builder delete --force >/dev/null 2>&1 || true; \
-			container builder start --dns 1.1.1.1 --dns 8.8.8.8; \
-		fi; \
+		container build --dns 1.1.1.1 --dns 8.8.8.8 \
+			--build-arg APP_NAME=compliance-calendar \
+			--build-arg GIT_BRANCH=$(GIT_BRANCH) \
+			--build-arg GIT_SHA=$(GIT_SHA) \
+			-t backend:latest ./backend; \
+		container build --dns 1.1.1.1 --dns 8.8.8.8 \
+			-t frontend:latest ./frontend; \
+		AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) up; \
+	else \
+		AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) up --build; \
 	fi
-	AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) up --build
 
 ## Start Backend (:8080) and Frontend Vite dev server (:5173) locally without Docker
 local-dev:
@@ -52,7 +57,19 @@ build:
 ## Start full stack with ZITADEL + OpenFGA auth profile enabled
 dev-auth:
 	cd frontend && bun run build
-	AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) --profile auth up --build
+	@if [ "$(COMPOSE)" = "container-compose" ]; then \
+		container system status >/dev/null 2>&1 || container system start; \
+		container build --dns 1.1.1.1 --dns 8.8.8.8 \
+			--build-arg APP_NAME=compliance-calendar \
+			--build-arg GIT_BRANCH=$(GIT_BRANCH) \
+			--build-arg GIT_SHA=$(GIT_SHA) \
+			-t backend:latest ./backend; \
+		container build --dns 1.1.1.1 --dns 8.8.8.8 \
+			-t frontend:latest ./frontend; \
+		AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) --profile auth up; \
+	else \
+		AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) --profile auth up --build; \
+	fi
 
 ## Run static security & supply-chain checks (govulncheck, fga model test, bun audit)
 security-check:
