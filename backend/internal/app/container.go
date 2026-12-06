@@ -3,6 +3,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -38,6 +39,10 @@ func NewInjector(opts cfg.Rest) do.Injector {
 
 	do.Provide(injector, func(i do.Injector) (store.Store, error) {
 		conf := do.MustInvoke[cfg.Rest](i)
+		if conf.DatabaseURL != "" {
+			logger := do.MustInvoke[*slog.Logger](i)
+			return store.NewPostgresStore(context.Background(), conf.DatabaseURL, conf.SeedDir, logger)
+		}
 		return store.NewSeedStore(conf.SeedDir)
 	})
 

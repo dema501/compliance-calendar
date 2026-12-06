@@ -1,15 +1,16 @@
 name: compliance-calendar
 
 services:
-  zitadel-db:
+  db:
     image: postgres:17-alpine
-    profiles: ["auth"]
     environment:
-      POSTGRES_USER: "${ZITADEL_DB_USER:-zitadel}"
-      POSTGRES_PASSWORD: "${ZITADEL_DB_PASS:-zitadel-dev-password}"
-      POSTGRES_DB: "zitadel"
+      POSTGRES_USER: "${POSTGRES_USER:-postgres}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-postgres-dev-password}"
+      POSTGRES_DB: "postgres"
+    volumes:
+      - ./deploy/postgres:/docker-entrypoint-initdb.d
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${ZITADEL_DB_USER:-zitadel}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -20,14 +21,14 @@ services:
     profiles: ["auth"]
     command: 'start-from-init --masterkey "${ZITADEL_MASTERKEY:-MasterkeyNeedsToHave32Characters}" --tlsMode disabled'
     environment:
-      ZITADEL_DATABASE_POSTGRES_HOST: "zitadel-db"
+      ZITADEL_DATABASE_POSTGRES_HOST: "db"
       ZITADEL_DATABASE_POSTGRES_PORT: "5432"
       ZITADEL_DATABASE_POSTGRES_DATABASE: "zitadel"
-      ZITADEL_DATABASE_POSTGRES_USER_USERNAME: "${ZITADEL_DB_USER:-zitadel}"
-      ZITADEL_DATABASE_POSTGRES_USER_PASSWORD: "${ZITADEL_DB_PASS:-zitadel-dev-password}"
+      ZITADEL_DATABASE_POSTGRES_USER_USERNAME: "${POSTGRES_USER:-postgres}"
+      ZITADEL_DATABASE_POSTGRES_USER_PASSWORD: "${POSTGRES_PASSWORD:-postgres-dev-password}"
       ZITADEL_DATABASE_POSTGRES_USER_SSL_MODE: "disable"
-      ZITADEL_DATABASE_POSTGRES_ADMIN_USERNAME: "${ZITADEL_DB_USER:-zitadel}"
-      ZITADEL_DATABASE_POSTGRES_ADMIN_PASSWORD: "${ZITADEL_DB_PASS:-zitadel-dev-password}"
+      ZITADEL_DATABASE_POSTGRES_ADMIN_USERNAME: "${POSTGRES_USER:-postgres}"
+      ZITADEL_DATABASE_POSTGRES_ADMIN_PASSWORD: "${POSTGRES_PASSWORD:-postgres-dev-password}"
       ZITADEL_DATABASE_POSTGRES_ADMIN_SSL_MODE: "disable"
       ZITADEL_EXTERNALDOMAIN: "${ZITADEL_EXTERNALDOMAIN:-localhost}"
       ZITADEL_EXTERNALPORT: "8085"
@@ -35,7 +36,7 @@ services:
     ports:
       - "8085:8080"
     depends_on:
-      zitadel-db:
+      db:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "/app/zitadel", "ready"]
@@ -73,6 +74,7 @@ services:
       HTTP_PORT: "8080"
       AS_OF: "${AS_OF:-2026-10-21}"
       SEED_DIR: "/seed"
+      DATABASE_URL: "${DATABASE_URL:-postgres://postgres:postgres-dev-password@db:5432/compliance?sslmode=disable}"
       DEBUG: "${DEBUG:-false}"
       # CIDRs of proxies (e.g. reproxy) allowed to set X-Forwarded-For for client IP & rate limiting.
       TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
@@ -92,6 +94,9 @@ services:
       - ./seed:/seed
     ports:
       - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8080/ping"]
       interval: 5s

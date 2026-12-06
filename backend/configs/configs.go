@@ -73,15 +73,16 @@ func (o OpenFGA) Enabled() bool {
 
 // Rest wraps CLI and environment options for the REST server.
 type Rest struct {
-	Listen   string   `short:"l" long:"listen" env:"LISTEN" default:":8080" description:"listen on host:port"`
-	AsOf     string   `long:"as-of" env:"AS_OF" default:"2026-10-21" description:"reference today date in YYYY-MM-DD format"`
-	SeedDir  string   `long:"seed-dir" env:"SEED_DIR" default:"../seed" description:"directory containing participants.json and daily.json"`
-	Auth     Auth     `group:"auth" namespace:"auth" env-namespace:"AUTH"`
-	OpenFGA  OpenFGA  `group:"openfga" namespace:"openfga" env-namespace:"OPENFGA"`
-	Limits   Limits   `group:"limits" namespace:"limits" env-namespace:"LIMITS"`
-	AppInfo  AppInfo  `group:"app" namespace:"app" env-namespace:"APP"`
-	Cors     Cors     `group:"cors" namespace:"cors" env-namespace:"CORS"`
-	Timeouts Timeouts `group:"timeouts" namespace:"timeouts" env-namespace:"TIMEOUTS"`
+	Listen      string   `short:"l" long:"listen" env:"LISTEN" default:":8080" description:"listen on host:port"`
+	AsOf        string   `long:"as-of" env:"AS_OF" default:"2026-10-21" description:"reference today date in YYYY-MM-DD format"`
+	SeedDir     string   `long:"seed-dir" env:"SEED_DIR" default:"../seed" description:"directory containing participants.json and daily.json"`
+	DatabaseURL string   `long:"database-url" env:"DATABASE_URL" description:"PostgreSQL DSN for the isolated compliance schema; empty uses in-memory seed files"`
+	Auth        Auth     `group:"auth" namespace:"auth" env-namespace:"AUTH"`
+	OpenFGA     OpenFGA  `group:"openfga" namespace:"openfga" env-namespace:"OPENFGA"`
+	Limits      Limits   `group:"limits" namespace:"limits" env-namespace:"LIMITS"`
+	AppInfo     AppInfo  `group:"app" namespace:"app" env-namespace:"APP"`
+	Cors        Cors     `group:"cors" namespace:"cors" env-namespace:"CORS"`
+	Timeouts    Timeouts `group:"timeouts" namespace:"timeouts" env-namespace:"TIMEOUTS"`
 	// TrustedProxies lists reverse-proxy CIDRs whose X-Forwarded-For entries are trusted
 	// for client IP resolution (rate limiting and logging). Empty means only the TCP peer is used.
 	TrustedProxies []string `long:"trusted-proxies" env:"TRUSTED_PROXIES" env-delim:"," description:"CIDRs of reverse proxies trusted to set X-Forwarded-For (e.g. 10.0.0.0/8)"`
