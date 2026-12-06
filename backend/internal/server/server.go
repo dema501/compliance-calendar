@@ -1,4 +1,4 @@
-// Package server provides the chi HTTP server, middleware pipeline, and route mounting.
+// Package server provides the chi HTTP server, DDoS-hardened middleware pipeline, and route mounting.
 package server
 
 import (
@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,13 +25,24 @@ import (
 
 const (
 	maxRequestBodyBytes = 64 * 1024
-	// rateLimitBucketTTL evicts idle per-IP token buckets so memory stays bounded.
-	rateLimitBucketTTL = time.Hour
-	// rateLimitedBody mirrors the API's ErrorResponse JSON contract.
-	rateLimitedBody = `{"error":"rate limit exceeded, retry later","code":"RATE_LIMITED"}`
+	maxHeaderBytes      = 16 * 1024
+
+	defaultReadHeaderTimeout = 5 * time.Second
+	defaultReadTimeout       = 10 * time.Second
+	defaultWriteTimeout      = 15 * time.Second
+	defaultIdleTimeout       = 30 * time.Second
+	defaultHandlerTimeout    = 10 * time.Second
+
+	defaultMaxConcurrent  = 200
+	defaultMaxBacklog     = 50
+	defaultBacklogTimeout = 2 * time.Second
+
+	// rateLimitBucketTTL evicts idle per-IP buckets so unique-IP scans don't grow memory unbounded.
+	rateLimitBucketTTL = 10 * time.Minute
+	rateLimitedBody    = `{"error":"rate limit exceeded","code":"RATE_LIMITED"}` + "\n"
 )
 
-// Server wraps the HTTP server, router configuration, CORS, and rate/concurrency limits.
+// Server wraps the HTTP server, router configuration, CORS, and DDoS/rate/concurrency limits.
 type Server struct {
 	listenAddr string
 	info       struct {
@@ -37,12 +51,32 @@ type Server struct {
 	corsOpts cors.Options
 	debug    bool
 	limits   struct {
-		MaxRequestsPerUser        float64
-		MaxBurstPerUser           int
-		MaxRequestsTotalPerMinute int
+		MaxRequestsPerUser float64
+		MaxBurstPerUser    int
+		MaxConcurrent      int
+		MaxBacklog         int
+		BacklogTimeout     time.Duration
 	}
-	timeouts cfg.Timeouts
-	logger   *slog.Logger
+	timeouts       cfg.Timeouts
+	trustedProxies []string
+	logger         *slog.Logger
+}
+
+// ValidateTrustedProxies checks that every non-blank entry is a valid CIDR prefix (e.g. "10.0.0.0/8").
+func ValidateTrustedProxies(proxies []string) error {
+	for _, p := range nonBlank(proxies) {
+		if _, err := netip.ParsePrefix(p); err != nil {
+			return fmt.Errorf("invalid trusted proxy CIDR %q: %w", p, err)
+		}
+	}
+	return nil
+}
+
+// nonBlank drops empty entries, which go-flags yields for an empty TRUSTED_PROXIES env var.
+func nonBlank(values []string) []string {
+	return slices.DeleteFunc(slices.Clone(values), func(v string) bool {
+		return strings.TrimSpace(v) == ""
+	})
 }
 
 // NewServer constructs a configured Server from cfg.Rest options.
@@ -51,9 +85,34 @@ func NewServer(opts cfg.Rest, logger *slog.Logger) *Server {
 		logger = slog.Default()
 	}
 
-	maxTotal := opts.Limits.MaxRequestsTotalPerMinute
-	if maxTotal <= 0 {
-		maxTotal = 4000
+	maxConcurrent := opts.Limits.MaxRequestsTotalPerMinute
+	if maxConcurrent <= 0 {
+		maxConcurrent = defaultMaxConcurrent
+	}
+	maxBacklog := opts.Limits.MaxBacklog
+	if maxBacklog <= 0 {
+		maxBacklog = defaultMaxBacklog
+	}
+	backlogTimeout := opts.Limits.BacklogTimeout
+	if backlogTimeout <= 0 {
+		backlogTimeout = defaultBacklogTimeout
+	}
+
+	timeouts := opts.Timeouts
+	if timeouts.ReadHeader <= 0 {
+		timeouts.ReadHeader = defaultReadHeaderTimeout
+	}
+	if timeouts.Read <= 0 {
+		timeouts.Read = defaultReadTimeout
+	}
+	if timeouts.Write <= 0 {
+		timeouts.Write = defaultWriteTimeout
+	}
+	if timeouts.Idle <= 0 {
+		timeouts.Idle = defaultIdleTimeout
+	}
+	if timeouts.Handler <= 0 {
+		timeouts.Handler = defaultHandlerTimeout
 	}
 
 	allowedOrigins := opts.Cors.AllowedOrigins
@@ -66,7 +125,7 @@ func NewServer(opts cfg.Rest, logger *slog.Logger) *Server {
 	}
 	allowedHeaders := opts.Cors.AllowedHeaders
 	if len(allowedHeaders) == 0 {
-		allowedHeaders = []string{"Accept", "Authorization", "Content-Type", "X-CSRF-Token", "Cache-Control", "Pragma"}
+		allowedHeaders = []string{"Accept", "Content-Type", "X-CSRF-Token", "Cache-Control", "Pragma"}
 	}
 
 	return &Server{
@@ -88,16 +147,21 @@ func NewServer(opts cfg.Rest, logger *slog.Logger) *Server {
 			Debug:            opts.Dbg,
 		},
 		limits: struct {
-			MaxRequestsPerUser        float64
-			MaxBurstPerUser           int
-			MaxRequestsTotalPerMinute int
+			MaxRequestsPerUser float64
+			MaxBurstPerUser    int
+			MaxConcurrent      int
+			MaxBacklog         int
+			BacklogTimeout     time.Duration
 		}{
-			MaxRequestsPerUser:        opts.Limits.MaxRequestsPerUser,
-			MaxBurstPerUser:           opts.Limits.MaxBurstPerUser,
-			MaxRequestsTotalPerMinute: maxTotal,
+			MaxRequestsPerUser: opts.Limits.MaxRequestsPerUser,
+			MaxBurstPerUser:    opts.Limits.MaxBurstPerUser,
+			MaxConcurrent:      maxConcurrent,
+			MaxBacklog:         maxBacklog,
+			BacklogTimeout:     backlogTimeout,
 		},
-		timeouts: opts.Timeouts,
-		logger:   logger,
+		timeouts:       timeouts,
+		trustedProxies: nonBlank(opts.TrustedProxies),
+		logger:         logger,
 	}
 }
 
@@ -106,11 +170,13 @@ func (s *Server) Run(ctx context.Context, extraRoutes ...http.Handler) error {
 	s.logger.Info("[INFO] activate rest server", slog.String("listen", s.listenAddr))
 
 	httpSrv := &http.Server{
-		Addr:         s.listenAddr,
-		Handler:      s.Routes(extraRoutes...),
-		ReadTimeout:  s.timeouts.Read,
-		WriteTimeout: s.timeouts.Write,
-		IdleTimeout:  s.timeouts.Idle,
+		Addr:              s.listenAddr,
+		Handler:           s.Routes(extraRoutes...),
+		ReadHeaderTimeout: s.timeouts.ReadHeader,
+		ReadTimeout:       s.timeouts.Read,
+		WriteTimeout:      s.timeouts.Write,
+		IdleTimeout:       s.timeouts.Idle,
+		MaxHeaderBytes:    maxHeaderBytes,
 	}
 
 	errCh := make(chan error, 1)
@@ -132,30 +198,44 @@ func (s *Server) Run(ctx context.Context, extraRoutes ...http.Handler) error {
 }
 
 // Routes builds and returns the chi.Router with all configured middlewares and mounted handlers.
+// DDoS shedding (ClientIPFromXFF -> per-client-IP rate limit -> concurrency ThrottleBacklog)
+// runs BEFORE slog-chi so shed 429/503 floods never saturate stdout logging or downstream auth.
 func (s *Server) Routes(extraRoutes ...http.Handler) chi.Router {
 	router := chi.NewRouter()
 
 	router.Use(middleware.RequestID)
-	// Rate limit before RealIP rewrites r.RemoteAddr from client-supplied headers,
-	// so the per-IP key is the TCP peer and cannot be spoofed via X-Forwarded-For.
-	if s.limits.MaxRequestsPerUser > 0 {
-		router.Use(tollbooth.HTTPMiddleware(s.newRateLimiter()))
+
+	// 1. Resolve client IP from X-Forwarded-For ONLY when the TCP peer is a trusted proxy CIDR.
+	// Never rewrites r.RemoteAddr; untrusted peers cannot spoof X-Forwarded-For.
+	if len(s.trustedProxies) > 0 {
+		router.Use(middleware.ClientIPFromXFF(s.trustedProxies...))
 	}
+
+	// 2. Per-client-IP rate limiting (uses trusted client IP when behind a trusted proxy,
+	// otherwise the raw TCP peer host) so one attacker behind reproxy cannot self-DDoS other users.
+	if s.limits.MaxRequestsPerUser > 0 {
+		router.Use(s.rateLimitMiddleware(s.newRateLimiter()))
+	}
+
+	// 3. Global in-flight concurrency cap + bounded backlog before logging/auth.
+	router.Use(middleware.ThrottleBacklog(
+		s.limits.MaxConcurrent,
+		s.limits.MaxBacklog,
+		s.limits.BacklogTimeout,
+	))
+
+	// 4. Structured logging, panic recovery, handler deadline, and security headers.
 	router.Use(
-		middleware.RealIP,
 		slogchi.New(s.logger),
+		clientIPLogMiddleware,
 		middleware.Recoverer,
-	)
-	router.Use(
-		middleware.Throttle(s.limits.MaxRequestsTotalPerMinute),
-		middleware.Timeout(60*time.Second),
-	)
-	router.Use(
+		middleware.Timeout(s.timeouts.Handler),
+		securityHeadersMiddleware,
 		appInfoMiddleware(s.info.App, s.info.Author, s.info.Version),
 		middleware.Heartbeat("/ping"),
 		middleware.RequestSize(maxRequestBodyBytes),
+		cors.Handler(s.corsOpts),
 	)
-	router.Use(cors.Handler(s.corsOpts))
 
 	for _, extraRoute := range extraRoutes {
 		router.Mount("/", extraRoute)
@@ -177,18 +257,64 @@ func (s *Server) Routes(extraRoutes ...http.Handler) chi.Router {
 }
 
 // newRateLimiter builds a per-client-IP token bucket limiter: MaxRequestsPerUser
-// tokens refill per second, up to MaxBurstPerUser. Rejections answer 429 with
-// the JSON error body.
+// tokens refill per second, up to MaxBurstPerUser.
 func (s *Server) newRateLimiter() *limiter.Limiter {
 	lmt := tollbooth.NewLimiter(s.limits.MaxRequestsPerUser,
 		&limiter.ExpirableOptions{DefaultExpirationTTL: rateLimitBucketTTL})
-	lmt.SetIPLookup(limiter.IPLookup{Name: "RemoteAddr"})
 	if s.limits.MaxBurstPerUser > 0 {
 		lmt.SetBurst(s.limits.MaxBurstPerUser)
 	}
-	lmt.SetMessageContentType("application/json; charset=utf-8")
-	lmt.SetMessage(rateLimitedBody)
 	return lmt
+}
+
+// rateLimitMiddleware enforces the per-client-IP token bucket using the trusted client IP
+// from ClientIPFromXFF (if configured) or the TCP peer host from r.RemoteAddr.
+func (s *Server) rateLimitMiddleware(lmt *limiter.Limiter) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			key := clientRateLimitKey(r)
+			if httpErr := tollbooth.LimitByKeys(lmt, []string{key}); httpErr != nil {
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.WriteHeader(httpErr.StatusCode)
+				_, _ = w.Write([]byte(rateLimitedBody))
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func clientRateLimitKey(r *http.Request) string {
+	if ip := middleware.GetClientIP(r.Context()); ip != "" {
+		return ip
+	}
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && host != "" {
+		return host
+	}
+	return r.RemoteAddr
+}
+
+// clientIPLogMiddleware adds the proxy-resolved client IP to the request log line;
+// slog-chi's own "ip" attribute stays the TCP peer. It must run after slogchi.New.
+func clientIPLogMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ip := middleware.GetClientIP(r.Context()); ip != "" {
+			slogchi.AddCustomAttributes(r, slog.String("client_ip", ip))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func securityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func appInfoMiddleware(app, author, version string) func(http.Handler) http.Handler {

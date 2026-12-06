@@ -5,9 +5,11 @@ import "time"
 
 // Timeouts wraps HTTP server timeout settings.
 type Timeouts struct {
-	Read  time.Duration `long:"read" env:"READ" default:"60s" description:"read the full request server timeout"`
-	Write time.Duration `long:"write" env:"WRITE" default:"30s" description:"write server timeout"`
-	Idle  time.Duration `long:"idle" env:"IDLE" default:"30s" description:"idle server timeout"`
+	ReadHeader time.Duration `long:"read-header" env:"READ_HEADER" default:"5s" description:"timeout to read request headers (Slowloris defense)"`
+	Read       time.Duration `long:"read" env:"READ" default:"10s" description:"read the full request server timeout"`
+	Write      time.Duration `long:"write" env:"WRITE" default:"15s" description:"write server timeout"`
+	Idle       time.Duration `long:"idle" env:"IDLE" default:"30s" description:"idle server timeout"`
+	Handler    time.Duration `long:"handler" env:"HANDLER" default:"10s" description:"per-request handler execution deadline"`
 }
 
 // Cors wraps CORS settings.
@@ -17,7 +19,7 @@ type Cors struct {
 	// nolint:staticcheck
 	AllowedMethods []string `long:"allowed-methods" env:"ALLOWED_METHODS" default:"GET" default:"OPTIONS" description:"Allowed CORS HTTP methods"`
 	// nolint:staticcheck
-	AllowedHeaders []string `long:"allowed-headers" env:"ALLOWED_HEADERS" default:"Accept" default:"Authorization" default:"Content-Type" default:"X-CSRF-Token" default:"Cache-Control" default:"Pragma" description:"Allowed CORS request headers"`
+	AllowedHeaders []string `long:"allowed-headers" env:"ALLOWED_HEADERS" default:"Accept" default:"Content-Type" default:"X-CSRF-Token" default:"Cache-Control" default:"Pragma" description:"Allowed CORS request headers"`
 }
 
 // AppInfo holds general application metadata for headers and logs.
@@ -29,9 +31,11 @@ type AppInfo struct {
 
 // Limits wraps concurrency and per-client rate limit settings.
 type Limits struct {
-	MaxRequestsPerUser        float64 `long:"max-requests-per-user" env:"MAX_REQUESTS_PER_USER" default:"100" description:"sustained requests per second per client IP (0 disables rate limiting)"`
-	MaxBurstPerUser           int     `long:"max-burst-per-user" env:"MAX_BURST_PER_USER" default:"500" description:"requests a client IP may send in a burst before the sustained rate applies"`
-	MaxRequestsTotalPerMinute int     `long:"max-requests-all" env:"MAX_REQUESTS_ALL" default:"4000" description:"max concurrent requests across all users"`
+	MaxRequestsPerUser        float64       `long:"max-requests-per-user" env:"MAX_REQUESTS_PER_USER" default:"100" description:"sustained requests per second per client IP (0 disables rate limiting)"`
+	MaxBurstPerUser           int           `long:"max-burst-per-user" env:"MAX_BURST_PER_USER" default:"500" description:"requests a client IP may send in a burst before the sustained rate applies"`
+	MaxRequestsTotalPerMinute int           `long:"max-requests-all" env:"MAX_REQUESTS_ALL" default:"200" description:"max concurrent in-flight requests across all users"`
+	MaxBacklog                int           `long:"max-backlog" env:"MAX_BACKLOG" default:"50" description:"max queued requests waiting for a concurrency slot before 503 shedding"`
+	BacklogTimeout            time.Duration `long:"backlog-timeout" env:"BACKLOG_TIMEOUT" default:"2s" description:"max time a request waits in the concurrency backlog before 503"`
 }
 
 // Rest wraps CLI and environment options for the REST server.
@@ -43,5 +47,8 @@ type Rest struct {
 	AppInfo  AppInfo  `group:"app" namespace:"app" env-namespace:"APP"`
 	Cors     Cors     `group:"cors" namespace:"cors" env-namespace:"CORS"`
 	Timeouts Timeouts `group:"timeouts" namespace:"timeouts" env-namespace:"TIMEOUTS"`
-	Dbg      bool     `long:"dbg" env:"DEBUG" description:"debug mode"`
+	// TrustedProxies lists reverse-proxy CIDRs whose X-Forwarded-For entries are trusted
+	// for client IP resolution (rate limiting and logging). Empty means only the TCP peer is used.
+	TrustedProxies []string `long:"trusted-proxies" env:"TRUSTED_PROXIES" env-delim:"," description:"CIDRs of reverse proxies trusted to set X-Forwarded-For (e.g. 10.0.0.0/8)"`
+	Dbg            bool     `long:"dbg" env:"DEBUG" description:"debug mode"`
 }

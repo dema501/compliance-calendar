@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/render"
 	"github.com/samber/oops"
 
+	"compliance-calendar/internal/auth"
 	"compliance-calendar/internal/compliance"
 	"compliance-calendar/internal/store"
 )
@@ -23,6 +24,7 @@ const (
 	ErrCodeInvalidParameter    = "INVALID_PARAMETER"
 	ErrCodeParticipantNotFound = "PARTICIPANT_NOT_FOUND"
 	ErrCodeStudyNotFound       = "STUDY_NOT_FOUND"
+	ErrCodeUnauthorized        = "UNAUTHORIZED"
 	ErrCodeNotFound            = "NOT_FOUND"
 	ErrCodeMethodNotAllowed    = "METHOD_NOT_ALLOWED"
 	ErrCodeInternalError       = "INTERNAL_ERROR"
@@ -32,24 +34,48 @@ const (
 
 // RestHandler implements the generated OpenAPI ServerInterface.
 type RestHandler struct {
-	store  store.Store
-	asOf   string
-	logger *slog.Logger
+	store         store.Store
+	asOf          string
+	logger        *slog.Logger
+	authenticator auth.Authenticator
+	authorizer    auth.Authorizer
 }
 
 // Compile-time check that *RestHandler implements ServerInterface.
 var _ ServerInterface = (*RestHandler)(nil)
 
+// Option customizes a RestHandler.
+type Option func(*RestHandler)
+
+// WithAuthenticator enables request authentication (e.g. BFF HttpOnly cookie session).
+func WithAuthenticator(a auth.Authenticator) Option {
+	return func(h *RestHandler) {
+		h.authenticator = a
+	}
+}
+
+// WithAuthorizer sets the resource-level access policy (default auth.AllowAll when auth is disabled).
+func WithAuthorizer(a auth.Authorizer) Option {
+	return func(h *RestHandler) {
+		h.authorizer = a
+	}
+}
+
 // NewRestHandler constructs a new API RestHandler.
-func NewRestHandler(s store.Store, asOf string, logger *slog.Logger) *RestHandler {
+func NewRestHandler(s store.Store, asOf string, logger *slog.Logger, opts ...Option) *RestHandler {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &RestHandler{
-		store:  s,
-		asOf:   asOf,
-		logger: logger,
+	h := &RestHandler{
+		store:      s,
+		asOf:       asOf,
+		logger:     logger,
+		authorizer: auth.AllowAll{},
 	}
+	for _, opt := range opts {
+		opt(h)
+	}
+	return h
 }
 
 // Routes mounts the OpenAPI endpoints under /api/studies with the X-As-Of header middleware.
@@ -60,9 +86,16 @@ func (h *RestHandler) Routes() http.Handler {
 	r.Use(asOfHeaderMiddleware(h.asOf))
 	r.NotFound(h.notFound)
 	r.MethodNotAllowed(h.methodNotAllowed)
+
+	var middlewares []MiddlewareFunc
+	if h.authenticator != nil {
+		middlewares = append(middlewares, h.authMiddleware)
+	}
+
 	return HandlerWithOptions(h, ChiServerOptions{
 		BaseURL:          studiesBaseURL,
 		BaseRouter:       r,
+		Middlewares:      middlewares,
 		ErrorHandlerFunc: h.paramError,
 	})
 }
@@ -75,7 +108,8 @@ func (h *RestHandler) GetParticipantCalendar(
 	participantID string,
 	params GetParticipantCalendarParams,
 ) {
-	if !strings.EqualFold(studyID, supportedStudyID) {
+	principal, _ := auth.FromContext(r.Context())
+	if !h.studyVisible(r, principal, studyID) {
 		h.writeError(w, r, http.StatusNotFound,
 			oops.Code(ErrCodeStudyNotFound).
 				With("studyId", studyID).
@@ -84,7 +118,16 @@ func (h *RestHandler) GetParticipantCalendar(
 		return
 	}
 
+	// A participant the caller may not see answers exactly like a missing one,
+	// so IDs at other sites cannot be enumerated (OWASP API1, BOLA).
 	participant, ok := h.store.GetParticipant(participantID)
+	if ok {
+		ok = h.authorizer.CanViewParticipant(r.Context(), principal, auth.ParticipantResource{
+			StudyID:       supportedStudyID,
+			ParticipantID: participant.ParticipantID,
+			Site:          participant.Site,
+		})
+	}
 	if !ok {
 		h.writeError(w, r, http.StatusNotFound,
 			oops.Code(ErrCodeParticipantNotFound).
@@ -154,7 +197,8 @@ func (h *RestHandler) GetParticipantCalendar(
 
 // ListParticipants handles GET /api/studies/{studyId}/participants.
 func (h *RestHandler) ListParticipants(w http.ResponseWriter, r *http.Request, studyID string) {
-	if !strings.EqualFold(studyID, supportedStudyID) {
+	principal, _ := auth.FromContext(r.Context())
+	if !h.studyVisible(r, principal, studyID) {
 		h.writeError(w, r, http.StatusNotFound,
 			oops.Code(ErrCodeStudyNotFound).
 				With("studyId", studyID).
@@ -164,14 +208,21 @@ func (h *RestHandler) ListParticipants(w http.ResponseWriter, r *http.Request, s
 	}
 
 	raw := h.store.ListParticipants()
-	summaries := make([]ParticipantSummary, len(raw))
-	for i, p := range raw {
-		summaries[i] = ParticipantSummary{
+	summaries := make([]ParticipantSummary, 0, len(raw))
+	for _, p := range raw {
+		if !h.authorizer.CanViewParticipant(r.Context(), principal, auth.ParticipantResource{
+			StudyID:       supportedStudyID,
+			ParticipantID: p.ParticipantID,
+			Site:          p.Site,
+		}) {
+			continue
+		}
+		summaries = append(summaries, ParticipantSummary{
 			ParticipantId: p.ParticipantID,
 			DeviceId:      p.DeviceID,
 			Site:          p.Site,
 			EnrolledOn:    p.EnrolledOn,
-		}
+		})
 	}
 
 	render.Status(r, http.StatusOK)
@@ -179,6 +230,13 @@ func (h *RestHandler) ListParticipants(w http.ResponseWriter, r *http.Request, s
 		AsOf:         h.asOf,
 		Participants: summaries,
 	})
+}
+
+// studyVisible reports whether the study exists and the caller may see it. Both cases
+// answer 404 so a forbidden study is indistinguishable from an unknown one.
+func (h *RestHandler) studyVisible(r *http.Request, principal auth.Principal, studyID string) bool {
+	return strings.EqualFold(studyID, supportedStudyID) &&
+		h.authorizer.CanViewStudy(r.Context(), principal, supportedStudyID)
 }
 
 func (h *RestHandler) writeError(w http.ResponseWriter, r *http.Request, status int, err error) {
@@ -229,6 +287,23 @@ func (h *RestHandler) methodNotAllowed(w http.ResponseWriter, r *http.Request) {
 			With("method", r.Method).
 			Errorf("method %s not allowed on %q", r.Method, r.URL.Path),
 	)
+}
+
+// authMiddleware authenticates incoming API requests using the configured Authenticator
+// and attaches the resulting minimal Principal to the request context.
+func (h *RestHandler) authMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		principal, err := h.authenticator.Authenticate(r.Context(), r)
+		if err != nil {
+			// Authentication details stay in the log; clients get a generic message.
+			h.logger.WarnContext(r.Context(), "authentication failed", slog.String("error", err.Error()))
+			h.writeError(w, r, http.StatusUnauthorized,
+				oops.Code(ErrCodeUnauthorized).Errorf("authentication required"))
+			return
+		}
+
+		next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), principal)))
+	})
 }
 
 func asOfHeaderMiddleware(asOf string) func(http.Handler) http.Handler {

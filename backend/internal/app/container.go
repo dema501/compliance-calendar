@@ -12,6 +12,7 @@ import (
 
 	cfg "compliance-calendar/configs"
 	"compliance-calendar/internal/api"
+	"compliance-calendar/internal/auth"
 	"compliance-calendar/internal/compliance"
 	"compliance-calendar/internal/server"
 	"compliance-calendar/internal/store"
@@ -38,6 +39,11 @@ func NewInjector(opts cfg.Rest) do.Injector {
 		return store.NewSeedStore(conf.SeedDir)
 	})
 
+	// Resource-level Authorizer seam (OpenFGA / SpiceDB gRPC plugs in here in Phase 1).
+	do.Provide(injector, func(do.Injector) (auth.Authorizer, error) {
+		return auth.AllowAll{}, nil
+	})
+
 	do.Provide(injector, func(i do.Injector) (*api.RestHandler, error) {
 		conf := do.MustInvoke[cfg.Rest](i)
 		if err := compliance.ValidateDate(conf.AsOf); err != nil {
@@ -47,8 +53,13 @@ func NewInjector(opts cfg.Rest) do.Injector {
 		if err != nil {
 			return nil, err
 		}
+		authorizer, err := do.Invoke[auth.Authorizer](i)
+		if err != nil {
+			return nil, err
+		}
 		logger := do.MustInvoke[*slog.Logger](i)
-		return api.NewRestHandler(s, conf.AsOf, logger), nil
+
+		return api.NewRestHandler(s, conf.AsOf, logger, api.WithAuthorizer(authorizer)), nil
 	})
 
 	do.Provide(injector, func(i do.Injector) (http.Handler, error) {
@@ -61,6 +72,9 @@ func NewInjector(opts cfg.Rest) do.Injector {
 
 	do.Provide(injector, func(i do.Injector) (*server.Server, error) {
 		conf := do.MustInvoke[cfg.Rest](i)
+		if err := server.ValidateTrustedProxies(conf.TrustedProxies); err != nil {
+			return nil, err
+		}
 		logger := do.MustInvoke[*slog.Logger](i)
 		return server.NewServer(conf, logger), nil
 	})
