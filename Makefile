@@ -10,13 +10,14 @@ dev:
 	cd frontend && bun run build
 	@if [ "$(COMPOSE)" = "container-compose" ]; then \
 		container system status >/dev/null 2>&1 || container system start; \
+		container image delete compliance-calendar-backend:local compliance-calendar-frontend:local >/dev/null 2>&1 || true; \
 		container build --dns 1.1.1.1 --dns 8.8.8.8 \
 			--build-arg APP_NAME=compliance-calendar \
 			--build-arg GIT_BRANCH=$(GIT_BRANCH) \
 			--build-arg GIT_SHA=$(GIT_SHA) \
-			-t backend:latest ./backend; \
+			-t compliance-calendar-backend:local ./backend; \
 		container build --dns 1.1.1.1 --dns 8.8.8.8 \
-			-t frontend:latest ./frontend; \
+			-t compliance-calendar-frontend:local ./frontend; \
 		AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) up; \
 	else \
 		AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) up --build; \
@@ -59,13 +60,14 @@ dev-auth:
 	cd frontend && bun run build
 	@if [ "$(COMPOSE)" = "container-compose" ]; then \
 		container system status >/dev/null 2>&1 || container system start; \
+		container image delete compliance-calendar-backend:local compliance-calendar-frontend:local >/dev/null 2>&1 || true; \
 		container build --dns 1.1.1.1 --dns 8.8.8.8 \
 			--build-arg APP_NAME=compliance-calendar \
 			--build-arg GIT_BRANCH=$(GIT_BRANCH) \
 			--build-arg GIT_SHA=$(GIT_SHA) \
-			-t backend:latest ./backend; \
+			-t compliance-calendar-backend:local ./backend; \
 		container build --dns 1.1.1.1 --dns 8.8.8.8 \
-			-t frontend:latest ./frontend; \
+			-t compliance-calendar-frontend:local ./frontend; \
 		AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) --profile auth up; \
 	else \
 		AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) --profile auth up --build; \
