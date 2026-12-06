@@ -23,13 +23,17 @@ RUN \
         -ldflags "-X main.appName=${APP_NAME} -X main.revision=${version} -s -w" \
         ./cmd/rest
 
-# Stage 2: Minimal runtime image (BusyBox includes wget for healthcheck)
+# Stage 2: Minimal non-root runtime image (BusyBox includes wget for healthcheck)
 FROM alpine:3.21
+
+RUN adduser -D -H -u 10001 app
 
 WORKDIR /srv
 
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /build/dist/rest /srv/rest
+
+USER 10001:10001
 
 ENV HTTP_PORT=8080 \
     AS_OF=2026-10-21 \

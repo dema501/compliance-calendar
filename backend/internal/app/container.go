@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/samber/do/v2"
@@ -47,13 +48,15 @@ func NewInjector(opts cfg.Rest) do.Injector {
 	})
 
 	// CookieSessionAuthenticator is resolved only when AUTH_ISSUER is configured.
+	// Automatically enforces Secure cookies whenever RedirectURL uses https://.
 	do.Provide(injector, func(i do.Injector) (*auth.CookieSessionAuthenticator, error) {
 		conf := do.MustInvoke[cfg.Rest](i)
+		secureCookie := conf.Auth.CookieSecure || strings.HasPrefix(strings.ToLower(conf.Auth.RedirectURL), "https://")
 		return auth.NewCookieSessionAuthenticator(auth.CookieSessionConfig{
 			CookieName: conf.Auth.CookieName,
 			Secret:     conf.Auth.CookieSecret,
 			TTL:        conf.Auth.SessionTTL,
-			Secure:     conf.Auth.CookieSecure,
+			Secure:     secureCookie,
 		})
 	})
 
@@ -65,12 +68,13 @@ func NewInjector(opts cfg.Rest) do.Injector {
 			return nil, err
 		}
 		logger := do.MustInvoke[*slog.Logger](i)
+		secureCookie := conf.Auth.CookieSecure || strings.HasPrefix(strings.ToLower(conf.Auth.RedirectURL), "https://")
 		return auth.NewBFFHandler(auth.BFFConfig{
 			Issuer:       conf.Auth.Issuer,
 			ClientID:     conf.Auth.ClientID,
 			ClientSecret: conf.Auth.ClientSecret,
 			RedirectURL:  conf.Auth.RedirectURL,
-			SecureCookie: conf.Auth.CookieSecure,
+			SecureCookie: secureCookie,
 		}, sessions, logger)
 	})
 

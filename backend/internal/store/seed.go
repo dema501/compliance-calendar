@@ -46,26 +46,30 @@ type SeedStore struct {
 func NewSeedStore(seedDir string) (*SeedStore, error) {
 	resolvedDir := resolveSeedDir(seedDir)
 
-	participantsPath := filepath.Join(resolvedDir, "participants.json")
-	participantsBytes, err := os.ReadFile(participantsPath)
+	root, err := os.OpenRoot(resolvedDir)
 	if err != nil {
-		return nil, fmt.Errorf("read participants seed file %q: %w", participantsPath, err)
+		return nil, fmt.Errorf("open seed directory %q: %w", resolvedDir, err)
+	}
+	defer func() { _ = root.Close() }()
+
+	participantsBytes, err := root.ReadFile("participants.json")
+	if err != nil {
+		return nil, fmt.Errorf("read participants seed file in %q: %w", resolvedDir, err)
 	}
 
 	var rawParticipants []Participant
 	if err := json.Unmarshal(participantsBytes, &rawParticipants); err != nil {
-		return nil, fmt.Errorf("parse participants seed file %q: %w", participantsPath, err)
+		return nil, fmt.Errorf("parse participants seed file in %q: %w", resolvedDir, err)
 	}
 
-	dailyPath := filepath.Join(resolvedDir, "daily.json")
-	dailyBytes, err := os.ReadFile(dailyPath)
+	dailyBytes, err := root.ReadFile("daily.json")
 	if err != nil {
-		return nil, fmt.Errorf("read daily seed file %q: %w", dailyPath, err)
+		return nil, fmt.Errorf("read daily seed file in %q: %w", resolvedDir, err)
 	}
 
 	var rawDaily []dailyEntry
 	if err := json.Unmarshal(dailyBytes, &rawDaily); err != nil {
-		return nil, fmt.Errorf("parse daily seed file %q: %w", dailyPath, err)
+		return nil, fmt.Errorf("parse daily seed file in %q: %w", resolvedDir, err)
 	}
 
 	participantsByID := make(map[string]Participant, len(rawParticipants))
