@@ -38,7 +38,25 @@ type Limits struct {
 	BacklogTimeout            time.Duration `long:"backlog-timeout" env:"BACKLOG_TIMEOUT" default:"2s" description:"max time a request waits in the concurrency backlog before 503"`
 }
 
-// OpenFGA wraps gRPC authorization settings. Leaving GRPCAddr empty keeps AllowAll (default README mode).
+// Auth wraps Go BFF OIDC PKCE + AEAD HttpOnly cookie settings (e.g. ZITADEL).
+// Leaving Issuer empty disables authentication (default README mode).
+type Auth struct {
+	Issuer       string        `long:"issuer" env:"ISSUER" description:"OIDC issuer URL (e.g. http://localhost:8085); empty disables authentication"`
+	ClientID     string        `long:"client-id" env:"CLIENT_ID" description:"OIDC client ID for the BFF"`
+	ClientSecret string        `long:"client-secret" env:"CLIENT_SECRET" description:"OIDC client secret for the BFF (optional for PKCE public clients)"`
+	RedirectURL  string        `long:"redirect-url" env:"REDIRECT_URL" default:"http://localhost:3000/auth/callback" description:"OIDC callback URL handled by the Go BFF"`
+	CookieSecret string        `long:"cookie-secret" env:"COOKIE_SECRET" description:"32+ byte secret for AEAD-encrypting HttpOnly BFF session cookies"`
+	CookieName   string        `long:"cookie-name" env:"COOKIE_NAME" default:"cc_session" description:"name of the HttpOnly BFF session cookie"`
+	SessionTTL   time.Duration `long:"session-ttl" env:"SESSION_TTL" default:"15m" description:"lifetime of the locally-verified AEAD session cookie"`
+	CookieSecure bool          `long:"cookie-secure" env:"COOKIE_SECURE" description:"set Secure flag on session cookies (enable in HTTPS production)"`
+}
+
+// Enabled reports whether BFF cookie authentication is configured.
+func (a Auth) Enabled() bool {
+	return a.Issuer != ""
+}
+
+// OpenFGA wraps gRPC authorization settings. Leaving GRPCAddr empty keeps AllowAll when Auth is disabled.
 type OpenFGA struct {
 	GRPCAddr   string        `long:"grpc-addr" env:"GRPC_ADDR" description:"OpenFGA gRPC address (e.g. openfga:8081); empty disables OpenFGA"`
 	StoreID    string        `long:"store-id" env:"STORE_ID" description:"OpenFGA store ID"`
@@ -58,6 +76,7 @@ type Rest struct {
 	Listen   string   `short:"l" long:"listen" env:"LISTEN" default:":8080" description:"listen on host:port"`
 	AsOf     string   `long:"as-of" env:"AS_OF" default:"2026-10-21" description:"reference today date in YYYY-MM-DD format"`
 	SeedDir  string   `long:"seed-dir" env:"SEED_DIR" default:"../seed" description:"directory containing participants.json and daily.json"`
+	Auth     Auth     `group:"auth" namespace:"auth" env-namespace:"AUTH"`
 	OpenFGA  OpenFGA  `group:"openfga" namespace:"openfga" env-namespace:"OPENFGA"`
 	Limits   Limits   `group:"limits" namespace:"limits" env-namespace:"LIMITS"`
 	AppInfo  AppInfo  `group:"app" namespace:"app" env-namespace:"APP"`
