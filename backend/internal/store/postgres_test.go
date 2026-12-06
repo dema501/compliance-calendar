@@ -11,6 +11,12 @@ import (
 	"compliance-calendar/internal/store"
 )
 
+func TestValidateEmbeddedMigrations(t *testing.T) {
+	t.Parallel()
+
+	require.NoError(t, store.ValidateEmbeddedMigrations())
+}
+
 func TestNewPostgresStore_RejectsEmptyOrInvalidURL(t *testing.T) {
 	t.Parallel()
 

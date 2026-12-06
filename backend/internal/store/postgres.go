@@ -23,25 +23,6 @@ const (
 	defaultDBQueryTimeout    = 3 * time.Second
 )
 
-const complianceSchemaDDL = `
-CREATE SCHEMA IF NOT EXISTS compliance;
-
-CREATE TABLE IF NOT EXISTS compliance.participants (
-    participant_id TEXT PRIMARY KEY,
-    device_id      TEXT,
-    site           TEXT NOT NULL,
-    enrolled_on    TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS compliance.daily_records (
-    participant_id TEXT NOT NULL REFERENCES compliance.participants (participant_id) ON DELETE CASCADE,
-    record_date    TEXT NOT NULL,
-    wear_hours     DOUBLE PRECISION NOT NULL CHECK (wear_hours >= 0 AND wear_hours <= 24),
-    sync_count     INTEGER NOT NULL CHECK (sync_count >= 0),
-    PRIMARY KEY (participant_id, record_date)
-);
-`
-
 // PostgresStore persists and reads participant compliance data in the isolated
 // PostgreSQL "compliance" schema using a bounded pgxpool connection pool.
 type PostgresStore struct {
@@ -90,7 +71,7 @@ func NewPostgresStore(ctx context.Context, databaseURL, seedDir string, logger *
 		logger:       logger,
 	}
 
-	if err := ps.ensureSchema(initCtx); err != nil {
+	if _, err := RunMigrations(initCtx, pool, logger); err != nil {
 		pool.Close()
 		return nil, err
 	}
@@ -111,13 +92,6 @@ func NewPostgresStore(ctx context.Context, databaseURL, seedDir string, logger *
 func (s *PostgresStore) Shutdown() error {
 	if s != nil && s.pool != nil {
 		s.pool.Close()
-	}
-	return nil
-}
-
-func (s *PostgresStore) ensureSchema(ctx context.Context) error {
-	if _, err := s.pool.Exec(ctx, complianceSchemaDDL); err != nil {
-		return fmt.Errorf("ensure compliance schema: %w", err)
 	}
 	return nil
 }
