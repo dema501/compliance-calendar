@@ -20,13 +20,16 @@ func TestValidateEmbeddedMigrations(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, count, "expected 000001_init_compliance_schema and 000002_seed_study_alpha migrations")
 
+	schemaSQL, err := fs.ReadFile(migrations.FS, "000001_init_compliance_schema.up.sql")
+	require.NoError(t, err)
+	assert.Contains(t, string(schemaSQL), "CREATE OR REPLACE FUNCTION compliance.uuid_generate_v7()")
+	assert.Contains(t, string(schemaSQL), "UUID PRIMARY KEY DEFAULT compliance.uuid_generate_v7()")
+
 	upSQL, err := fs.ReadFile(migrations.FS, "000002_seed_study_alpha.up.sql")
 	require.NoError(t, err)
-	assert.Contains(t, string(upSQL), "('alpha', 'Study Alpha')")
-	assert.Contains(t, string(upSQL), "('watch-x8.QX7M42RJ2KR', 'watch-x8')")
-	assert.Contains(t, string(upSQL), "('A1001', 'alpha', 'Site 1', '2026-09-20')")
-	assert.Contains(t, string(upSQL), "('A1001', 'watch-x8.QX7M42RJ2KR', '2026-09-20', NULL)")
-	assert.NotContains(t, string(upSQL), "('A1005', 'watch-")
+	assert.Contains(t, string(upSQL), "'01a05a43-fc00-77f1-b990-79fd6c2c1c88', 'alpha', 'Study Alpha'")
+	assert.Contains(t, string(upSQL), "'watch-x8.QX7M42RJ2KR', 'watch-x8'")
+	assert.Contains(t, string(upSQL), "'A1001', '2026-09-20'")
 
 	downSQL, err := fs.ReadFile(migrations.FS, "000002_seed_study_alpha.down.sql")
 	require.NoError(t, err)

@@ -101,11 +101,13 @@ func (s *PostgresStore) GetParticipant(participantID string) (Participant, bool)
 	var p Participant
 	err := s.pool.QueryRow(
 		ctx,
-		`SELECT p.participant_id, da.device_id, p.site_id, p.enrolled_on
+		`SELECT p.code, d.serial_id, si.name, p.enrolled_on
 		 FROM compliance.participants p
+		 JOIN compliance.sites si ON si.id = p.site_id
 		 LEFT JOIN compliance.device_assignments da
-		   ON da.participant_id = p.participant_id AND da.returned_on IS NULL
-		 WHERE p.participant_id = $1`,
+		   ON da.participant_id = p.id AND da.returned_on IS NULL
+		 LEFT JOIN compliance.devices d ON d.id = da.device_id
+		 WHERE p.code = $1`,
 		participantID,
 	).Scan(&p.ParticipantID, &p.DeviceID, &p.Site, &p.EnrolledOn)
 	if err != nil {
@@ -131,11 +133,13 @@ func (s *PostgresStore) ListParticipants() []Participant {
 
 	rows, err := s.pool.Query(
 		ctx,
-		`SELECT p.participant_id, da.device_id, p.site_id, p.enrolled_on
+		`SELECT p.code, d.serial_id, si.name, p.enrolled_on
 		 FROM compliance.participants p
+		 JOIN compliance.sites si ON si.id = p.site_id
 		 LEFT JOIN compliance.device_assignments da
-		   ON da.participant_id = p.participant_id AND da.returned_on IS NULL
-		 ORDER BY p.participant_id ASC`,
+		   ON da.participant_id = p.id AND da.returned_on IS NULL
+		 LEFT JOIN compliance.devices d ON d.id = da.device_id
+		 ORDER BY p.code ASC`,
 	)
 	if err != nil {
 		s.logger.Warn("postgres ListParticipants failed", slog.String("error", err.Error()))
@@ -166,9 +170,10 @@ func (s *PostgresStore) GetDailyRecords(participantID string) map[string]complia
 
 	rows, err := s.pool.Query(
 		ctx,
-		`SELECT record_date, wear_hours, sync_count
-		 FROM compliance.daily_records
-		 WHERE participant_id = $1`,
+		`SELECT dr.record_date, dr.wear_hours, dr.sync_count
+		 FROM compliance.daily_records dr
+		 JOIN compliance.participants p ON p.id = dr.participant_id
+		 WHERE p.code = $1`,
 		participantID,
 	)
 	if err != nil {
