@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"embed"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,15 +11,14 @@ import (
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
+
+	"compliance-calendar/migrations"
 )
 
 const complianceSchema = "compliance"
 
-//go:embed migrations/*.sql
-var migrationsFS embed.FS
-
-// RunMigrations applies and verifies all embedded SQL migrations inside the isolated
-// "compliance" PostgreSQL schema (tracking state in compliance.schema_migrations).
+// RunMigrations applies and verifies all embedded SQL migrations from backend/migrations/
+// inside the isolated "compliance" PostgreSQL schema (tracking state in compliance.schema_migrations).
 // Fails fast if a migration fails or leaves the database in a dirty state.
 func RunMigrations(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) (uint, error) {
 	if pool == nil {
@@ -34,7 +32,7 @@ func RunMigrations(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger)
 		return 0, fmt.Errorf("create compliance schema: %w", err)
 	}
 
-	srcDriver, err := iofs.New(migrationsFS, "migrations")
+	srcDriver, err := iofs.New(migrations.FS, ".")
 	if err != nil {
 		return 0, fmt.Errorf("load embedded migrations: %w", err)
 	}
@@ -80,14 +78,26 @@ func RunMigrations(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger)
 	return version, nil
 }
 
-// ValidateEmbeddedMigrations verifies that the embedded SQL migration source loads cleanly.
-func ValidateEmbeddedMigrations() error {
-	src, err := iofs.New(migrationsFS, "migrations")
+// ValidateEmbeddedMigrations verifies that embedded SQL migrations load cleanly and returns the count.
+func ValidateEmbeddedMigrations() (int, error) {
+	src, err := iofs.New(migrations.FS, ".")
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = src.Close() }()
 
-	_, err = src.First()
-	return err
+	v, err := src.First()
+	if err != nil {
+		return 0, err
+	}
+	count := 1
+	for {
+		next, err := src.Next(v)
+		if err != nil {
+			break
+		}
+		v = next
+		count++
+	}
+	return count, nil
 }

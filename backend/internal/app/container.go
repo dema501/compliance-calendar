@@ -41,7 +41,7 @@ func NewInjector(opts cfg.Rest) do.Injector {
 		conf := do.MustInvoke[cfg.Rest](i)
 		if conf.DatabaseURL != "" {
 			logger := do.MustInvoke[*slog.Logger](i)
-			return store.NewPostgresStore(context.Background(), conf.DatabaseURL, conf.SeedDir, logger)
+			return store.NewPostgresStore(context.Background(), conf.DatabaseURL, logger)
 		}
 		return store.NewSeedStore(conf.SeedDir)
 	})

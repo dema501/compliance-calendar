@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"testing"
 
@@ -9,21 +10,34 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"compliance-calendar/internal/store"
+	"compliance-calendar/migrations"
 )
 
 func TestValidateEmbeddedMigrations(t *testing.T) {
 	t.Parallel()
 
-	require.NoError(t, store.ValidateEmbeddedMigrations())
+	count, err := store.ValidateEmbeddedMigrations()
+	require.NoError(t, err)
+	assert.Equal(t, 2, count, "expected 000001_init_compliance_schema and 000002_seed_study_alpha migrations")
+
+	upSQL, err := fs.ReadFile(migrations.FS, "000002_seed_study_alpha.up.sql")
+	require.NoError(t, err)
+	assert.Contains(t, string(upSQL), "('A1001', 'watch-x8.QX7M42RJ2KR', 'Site 1', '2026-09-20')")
+	assert.Contains(t, string(upSQL), "('A1005', NULL, 'Site 2', '2026-09-15')")
+
+	downSQL, err := fs.ReadFile(migrations.FS, "000002_seed_study_alpha.down.sql")
+	require.NoError(t, err)
+	assert.Contains(t, string(downSQL), "'A1001'")
+	assert.Contains(t, string(downSQL), "'A1013'")
 }
 
 func TestNewPostgresStore_RejectsEmptyOrInvalidURL(t *testing.T) {
 	t.Parallel()
 
-	_, err := store.NewPostgresStore(context.Background(), "", "", nil)
+	_, err := store.NewPostgresStore(context.Background(), "", nil)
 	require.Error(t, err)
 
-	_, err = store.NewPostgresStore(context.Background(), "://not-a-url", "", nil)
+	_, err = store.NewPostgresStore(context.Background(), "://not-a-url", nil)
 	require.Error(t, err)
 }
 
@@ -33,7 +47,7 @@ func TestPostgresStore_IntegrationWithSeedData(t *testing.T) {
 		t.Skip("set TEST_DATABASE_URL to run live PostgreSQL compliance schema integration test")
 	}
 
-	ps, err := store.NewPostgresStore(context.Background(), dbURL, "../../../seed", nil)
+	ps, err := store.NewPostgresStore(context.Background(), dbURL, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ps.Shutdown() })
 

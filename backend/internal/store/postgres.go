@@ -34,9 +34,9 @@ type PostgresStore struct {
 // Compile-time check that *PostgresStore implements Store.
 var _ Store = (*PostgresStore)(nil)
 
-// NewPostgresStore connects to PostgreSQL, ensures the isolated "compliance" schema and tables exist,
-// and idempotently seeds initial data from seedDir (when non-empty).
-func NewPostgresStore(ctx context.Context, databaseURL, seedDir string, logger *slog.Logger) (*PostgresStore, error) {
+// NewPostgresStore connects to PostgreSQL and runs/verifies all embedded golang-migrate
+// SQL migrations (schema + Study Alpha seed data) inside the isolated "compliance" schema.
+func NewPostgresStore(ctx context.Context, databaseURL string, logger *slog.Logger) (*PostgresStore, error) {
 	if strings.TrimSpace(databaseURL) == "" {
 		return nil, errors.New("database URL is required")
 	}
@@ -76,14 +76,7 @@ func NewPostgresStore(ctx context.Context, databaseURL, seedDir string, logger *
 		return nil, err
 	}
 
-	if strings.TrimSpace(seedDir) != "" {
-		if err := ps.seedFromDir(initCtx, seedDir); err != nil {
-			pool.Close()
-			return nil, err
-		}
-	}
-
-	logger.Info("[INFO] postgres compliance store initialized", slog.String("schema", "compliance"))
+	logger.Info("[INFO] postgres compliance store initialized", slog.String("schema", complianceSchema))
 	return ps, nil
 }
 
@@ -92,49 +85,6 @@ func NewPostgresStore(ctx context.Context, databaseURL, seedDir string, logger *
 func (s *PostgresStore) Shutdown() error {
 	if s != nil && s.pool != nil {
 		s.pool.Close()
-	}
-	return nil
-}
-
-// seedFromDir idempotently loads seed/participants.json and seed/daily.json into the compliance schema.
-func (s *PostgresStore) seedFromDir(ctx context.Context, seedDir string) error {
-	seed, err := NewSeedStore(seedDir)
-	if err != nil {
-		return fmt.Errorf("load seed data for postgres: %w", err)
-	}
-
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin seed transaction: %w", err)
-	}
-	defer func() {
-		_ = tx.Rollback(ctx)
-	}()
-
-	batch := &pgx.Batch{}
-	for _, p := range seed.ListParticipants() {
-		batch.Queue(
-			`INSERT INTO compliance.participants (participant_id, device_id, site, enrolled_on)
-			 VALUES ($1, $2, $3, $4)
-			 ON CONFLICT (participant_id) DO NOTHING`,
-			p.ParticipantID, p.DeviceID, p.Site, p.EnrolledOn,
-		)
-		for _, rec := range seed.GetDailyRecords(p.ParticipantID) {
-			batch.Queue(
-				`INSERT INTO compliance.daily_records (participant_id, record_date, wear_hours, sync_count)
-				 VALUES ($1, $2, $3, $4)
-				 ON CONFLICT (participant_id, record_date) DO NOTHING`,
-				p.ParticipantID, rec.Date, rec.WearHours, rec.SyncCount,
-			)
-		}
-	}
-
-	br := tx.SendBatch(ctx, batch)
-	if err := br.Close(); err != nil {
-		return fmt.Errorf("execute seed batch: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit seed transaction: %w", err)
 	}
 	return nil
 }
