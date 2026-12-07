@@ -61,7 +61,9 @@ func TestCookieSessionAuthenticator_SecurityProperties(t *testing.T) {
 	req.AddCookie(c)
 	p, err := sessions.Authenticate(context.Background(), req)
 	require.NoError(t, err)
-	assert.Equal(t, auth.Principal{Subject: "user:alice", Role: "coordinator"}, p)
+	assert.Equal(t, "user:alice", p.Subject)
+	assert.Equal(t, "coordinator", p.Role)
+	assert.NotEmpty(t, p.SessionID)
 
 	// Missing cookie fails.
 	_, err = sessions.Authenticate(context.Background(), httptest.NewRequest(http.MethodGet, "/", nil))

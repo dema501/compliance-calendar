@@ -87,5 +87,6 @@ type Rest struct {
 	// TrustedProxies lists reverse-proxy CIDRs whose X-Forwarded-For entries are trusted
 	// for client IP resolution (rate limiting and logging). Empty means only the TCP peer is used.
 	TrustedProxies []string `long:"trusted-proxies" env:"TRUSTED_PROXIES" env-delim:"," description:"CIDRs of reverse proxies trusted to set X-Forwarded-For (e.g. 10.0.0.0/8)"`
+	LogFormat      string   `long:"log-format" env:"LOG_FORMAT" default:"json" description:"log output format: json (default) or text"`
 	Dbg            bool     `long:"dbg" env:"DEBUG" description:"debug mode"`
 }

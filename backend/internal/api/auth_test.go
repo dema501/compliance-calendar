@@ -1,8 +1,10 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -10,8 +12,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	cfg "compliance-calendar/configs"
 	"compliance-calendar/internal/api"
 	"compliance-calendar/internal/auth"
+	"compliance-calendar/internal/server"
 	"compliance-calendar/internal/store"
 )
 
@@ -115,4 +119,40 @@ func TestAuthorizer_BOLA404MaskingAndSiteFiltering(t *testing.T) {
 	for _, p := range listResp.Participants {
 		assert.Equal(t, "Site 1", p.Site, "participant %s leaked from another site", p.ParticipantId)
 	}
+}
+
+func TestAuthMiddleware_LogsSessionCorrelationAttributesAsJSON(t *testing.T) {
+	t.Parallel()
+
+	seedStore, err := store.NewSeedStore("../../../seed")
+	require.NoError(t, err)
+
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+
+	h := api.NewRestHandler(
+		seedStore,
+		"2026-10-21",
+		logger,
+		api.WithAuthenticator(stubAuthenticator{principal: auth.Principal{
+			Subject:   "user:alice",
+			Role:      "coordinator",
+			SessionID: "sid-abc123",
+		}}),
+		api.WithAuthorizer(auth.AllowAll{}),
+	)
+	router := server.NewServer(cfg.Rest{}, logger).Routes(h.Routes())
+
+	req := httptest.NewRequest(http.MethodGet, "/api/studies/alpha/participants", nil)
+	req.AddCookie(&http.Cookie{Name: "cc_session", Value: "secret-raw-cookie-value"})
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var logEntry map[string]any
+	require.NoError(t, json.Unmarshal(bytes.TrimSpace(logs.Bytes()), &logEntry), "log line must be valid JSON")
+	assert.Equal(t, "user:alice", logEntry["auth.subject"])
+	assert.Equal(t, "coordinator", logEntry["auth.role"])
+	assert.Equal(t, "sid-abc123", logEntry["auth.session_id"])
+	assert.NotContains(t, logs.String(), "secret-raw-cookie-value", "raw session cookie must never appear in logs")
 }

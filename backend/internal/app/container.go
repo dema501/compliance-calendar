@@ -34,8 +34,11 @@ func NewInjector(opts cfg.Rest) do.Injector {
 		if conf.Dbg {
 			level = slog.LevelDebug
 		}
-		handler := slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level})
-		return slog.New(handler), nil
+		opts := &slog.HandlerOptions{Level: level}
+		if strings.EqualFold(strings.TrimSpace(conf.LogFormat), "text") {
+			return slog.New(slog.NewTextHandler(os.Stdout, opts)), nil
+		}
+		return slog.New(slog.NewJSONHandler(os.Stdout, opts)), nil
 	})
 
 	do.Provide(injector, func(i do.Injector) (store.Store, error) {

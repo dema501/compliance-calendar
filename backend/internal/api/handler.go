@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/render"
 	"github.com/samber/oops"
+	slogchi "github.com/samber/slog-chi"
 
 	"compliance-calendar/internal/auth"
 	"compliance-calendar/internal/compliance"
@@ -301,6 +302,15 @@ func (h *RestHandler) authMiddleware(next http.Handler) http.Handler {
 				oops.Code(ErrCodeUnauthorized).Errorf("authentication required"))
 			return
 		}
+
+		attrs := []slog.Attr{slog.String("auth.subject", principal.Subject)}
+		if principal.Role != "" {
+			attrs = append(attrs, slog.String("auth.role", principal.Role))
+		}
+		if principal.SessionID != "" {
+			attrs = append(attrs, slog.String("auth.session_id", principal.SessionID))
+		}
+		slogchi.AddCustomAttributes(r, attrs...)
 
 		next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), principal)))
 	})

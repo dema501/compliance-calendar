@@ -16,8 +16,9 @@ var (
 // Principal is the minimal authenticated caller identity carried on the request context.
 // Fine-grained study/site permissions are never embedded here; they are evaluated by Authorizer.
 type Principal struct {
-	Subject string
-	Role    string
+	Subject   string
+	Role      string
+	SessionID string // opaque per-login session ID (sid) for audit correlation; never a raw cookie/token
 }
 
 // Authenticator authenticates an incoming HTTP request (e.g. via an encrypted BFF cookie)

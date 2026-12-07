@@ -192,8 +192,9 @@ func (a *CookieSessionAuthenticator) Authenticate(_ context.Context, r *http.Req
 		}
 	}
 	return Principal{
-		Subject: payload.Sub,
-		Role:    payload.Role,
+		Subject:   payload.Sub,
+		Role:      payload.Role,
+		SessionID: payload.SID,
 	}, nil
 }
 
