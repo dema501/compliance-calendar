@@ -5,16 +5,16 @@ tuples:
   # Link sites to their parent study (prevents cross-study/site Cartesian escalation)
   - user: study:alpha
     relation: study
-    object: site:alpha/Site 1
+    object: site:alpha/site-1
   - user: study:alpha
     relation: study
-    object: site:alpha/Site 2
+    object: site:alpha/site-2
   - user: study:alpha
     relation: study
-    object: site:alpha/Site 3
+    object: site:alpha/site-3
   - user: study:beta
     relation: study
-    object: site:beta/Site 2
+    object: site:beta/site-2
 
   # Study admin on alpha -> inherits view on all alpha sites, NOT beta
   - user: user:admin1
@@ -27,13 +27,13 @@ tuples:
     object: study:alpha
   - user: user:alice
     relation: coordinator
-    object: site:alpha/Site 1
+    object: site:alpha/site-1
   - user: user:alice
     relation: coordinator
     object: study:beta
   - user: user:alice
     relation: coordinator
-    object: site:beta/Site 2
+    object: site:beta/site-2
 
   # Time-bounded monitor bob on alpha Site 2 (ABAC condition)
   - user: user:bob
@@ -45,7 +45,7 @@ tuples:
         expires_at: "2026-10-31T23:59:59Z"
   - user: user:bob
     relation: monitor
-    object: site:alpha/Site 2
+    object: site:alpha/site-2
     condition:
       name: non_expired_grant
       context:
@@ -59,15 +59,15 @@ tests:
         assertions:
           view: true
       - user: user:admin1
-        object: site:alpha/Site 1
+        object: site:alpha/site-1
         assertions:
           view: true
       - user: user:admin1
-        object: site:alpha/Site 2
+        object: site:alpha/site-2
         assertions:
           view: true
       - user: user:admin1
-        object: site:beta/Site 2
+        object: site:beta/site-2
         assertions:
           view: false
 
@@ -78,22 +78,22 @@ tests:
         assertions:
           view: true
       - user: user:alice
-        object: site:alpha/Site 1
+        object: site:alpha/site-1
         assertions:
           view: true
       - user: user:alice
-        object: site:alpha/Site 2
+        object: site:alpha/site-2
         assertions:
           view: false
       - user: user:alice
-        object: site:beta/Site 2
+        object: site:beta/site-2
         assertions:
           view: true
 
   - name: ABAC time-bounded monitor grant active before expiry
     check:
       - user: user:bob
-        object: site:alpha/Site 2
+        object: site:alpha/site-2
         context:
           current_time: "2026-10-21T12:00:00Z"
         assertions:
@@ -102,7 +102,7 @@ tests:
   - name: ABAC time-bounded monitor grant denied after expiry
     check:
       - user: user:bob
-        object: site:alpha/Site 2
+        object: site:alpha/site-2
         context:
           current_time: "2026-11-01T00:00:00Z"
         assertions:

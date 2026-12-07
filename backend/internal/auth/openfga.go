@@ -239,5 +239,7 @@ func formatStudy(studyID string) string {
 }
 
 func formatSite(studyID, site string) string {
-	return "site:" + studyID + "/" + site
+	// OpenFGA object IDs forbid whitespace (regex: ^[^\s]{2,256}$), so normalize e.g. "Site 1" -> "site-1".
+	slug := strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(site))), "-")
+	return "site:" + studyID + "/" + slug
 }

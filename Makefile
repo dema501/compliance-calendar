@@ -57,8 +57,9 @@ build:
 	cd backend && go build -ldflags "-X main.revision=$(GIT_BRANCH)-$(GIT_SHA)" -o rest ./cmd/rest
 	cd frontend && GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) bun run build
 
-## Start full stack with ZITADEL + OpenFGA auth profile enabled
+## Start full stack with ZITADEL + OpenFGA auth profile bootstrapped and enabled
 dev-auth:
+	mkdir -p /tmp/zitadel-bootstrap && chmod 777 /tmp/zitadel-bootstrap
 	cd frontend && GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) bun run build
 	@if [ "$(COMPOSE)" = "container-compose" ]; then \
 		container system status >/dev/null 2>&1 || container system start; \
@@ -72,9 +73,15 @@ dev-auth:
 			--build-arg GIT_BRANCH=$(GIT_BRANCH) \
 			--build-arg GIT_SHA=$(GIT_SHA) \
 			-t compliance-calendar-frontend:local ./frontend; \
-		AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) --profile auth up; \
+		$(COMPOSE) --profile auth up -d db zitadel openfga; \
+		(cd backend && go run ./cmd/authbootstrap); \
+		set -a; . /tmp/compliance-calendar.env.auth; set +a; \
+		AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) --profile auth up zitadel backend frontend; \
 	else \
-		AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) --profile auth up --build; \
+		$(COMPOSE) --profile auth up -d db zitadel openfga; \
+		(cd backend && go run ./cmd/authbootstrap); \
+		set -a; . /tmp/compliance-calendar.env.auth; set +a; \
+		AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) --profile auth up --build zitadel backend frontend; \
 	fi
 
 ## Run static security & supply-chain checks (govulncheck, fga model test, bun audit)

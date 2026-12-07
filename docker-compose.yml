@@ -7,7 +7,9 @@ services:
       POSTGRES_USER: "${POSTGRES_USER:-postgres}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-postgres-dev-password}"
       POSTGRES_DB: "postgres"
+      PGDATA: "/var/lib/postgresql/data/pgdata"
     volumes:
+      - pgdata:/var/lib/postgresql/data
       - ./deploy/postgres:/docker-entrypoint-initdb.d
     ports:
       - "5432:5432"
@@ -21,7 +23,14 @@ services:
   zitadel:
     image: ghcr.io/zitadel/zitadel:v3.2.1
     profiles: ["auth"]
-    command: 'start-from-init --masterkey "${ZITADEL_MASTERKEY:-MasterkeyNeedsToHave32Characters}" --tlsMode disabled'
+    command:
+      [
+        "start-from-init",
+        "--masterkey",
+        "${ZITADEL_MASTERKEY:-MasterkeyNeedsToHave32Characters}",
+        "--tlsMode",
+        "disabled",
+      ]
     environment:
       ZITADEL_DATABASE_POSTGRES_HOST: "db"
       ZITADEL_DATABASE_POSTGRES_PORT: "5432"
@@ -35,6 +44,20 @@ services:
       ZITADEL_EXTERNALDOMAIN: "${ZITADEL_EXTERNALDOMAIN:-localhost}"
       ZITADEL_EXTERNALPORT: "8085"
       ZITADEL_EXTERNALSECURE: "false"
+      ZITADEL_TLS_ENABLED: "false"
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_USERNAME: "coordinator@alpha.local"
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORD: "Password1!"
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORDCHANGEREQUIRED: "false"
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_FIRSTNAME: "Clinical"
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_LASTNAME: "Coordinator"
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_ADDRESS: "coordinator@alpha.local"
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_VERIFIED: "true"
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_USERNAME: "bootstrap-admin"
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_NAME: "Bootstrap Admin"
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_PAT_EXPIRATIONDATE: "2029-01-01T00:00:00Z"
+      ZITADEL_FIRSTINSTANCE_PATPATH: "/zitadel-init/admin.pat"
+    volumes:
+      - /tmp/zitadel-bootstrap:/zitadel-init
     ports:
       - "8085:8080"
     extra_hosts:
@@ -59,6 +82,8 @@ services:
       OPENFGA_PLAYGROUND_ENABLED: "false"
       OPENFGA_AUTHN_METHOD: "preshared"
       OPENFGA_AUTHN_PRESHARED_KEYS: "${OPENFGA_API_TOKEN:-dev-openfga-preshared-key}"
+    ports:
+      - "8081:8081"
     healthcheck:
       test: ["CMD", "/usr/local/bin/grpc_health_probe", "-addr=localhost:8081"]
       interval: 5s
@@ -85,6 +110,7 @@ services:
       TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
       # Go BFF + ZITADEL AuthN (empty AUTH_ISSUER keeps default unauthenticated README mode open).
       AUTH_ISSUER: "${AUTH_ISSUER:-}"
+      AUTH_INTERNAL_URL: "${AUTH_INTERNAL_URL:-}"
       AUTH_CLIENT_ID: "${AUTH_CLIENT_ID:-}"
       AUTH_CLIENT_SECRET: "${AUTH_CLIENT_SECRET:-}"
       AUTH_REDIRECT_URL: "${AUTH_REDIRECT_URL:-http://localhost:3000/auth/callback}"
@@ -101,6 +127,8 @@ services:
       - "8080:8080"
     extra_hosts:
       - "db:host-gateway"
+      - "zitadel:host-gateway"
+      - "openfga:host-gateway"
     depends_on:
       db:
         condition: service_healthy
@@ -136,3 +164,6 @@ services:
       backend:
         condition: service_healthy
     restart: unless-stopped
+
+volumes:
+  pgdata:

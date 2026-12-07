@@ -71,6 +71,7 @@ func NewInjector(opts cfg.Rest) do.Injector {
 		secureCookie := conf.Auth.CookieSecure || strings.HasPrefix(strings.ToLower(conf.Auth.RedirectURL), "https://")
 		return auth.NewBFFHandler(auth.BFFConfig{
 			Issuer:       conf.Auth.Issuer,
+			InternalURL:  conf.Auth.InternalURL,
 			ClientID:     conf.Auth.ClientID,
 			ClientSecret: conf.Auth.ClientSecret,
 			RedirectURL:  conf.Auth.RedirectURL,

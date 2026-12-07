@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -44,6 +45,7 @@ type IDTokenVerifier interface {
 // BFFConfig configures the Go BFF OIDC PKCE login/callback/logout handler (e.g. ZITADEL).
 type BFFConfig struct {
 	Issuer       string
+	InternalURL  string
 	ClientID     string
 	ClientSecret string
 	RedirectURL  string
@@ -56,6 +58,8 @@ type BFFConfig struct {
 // BFFHandler serves /auth/login, /auth/callback, /auth/logout, and /auth/me.
 // The browser only ever holds an AEAD-encrypted HttpOnly cookie; tokens never reach JS.
 type BFFHandler struct {
+	mu         sync.Mutex
+	conf       BFFConfig
 	oauth2Cfg  *oauth2.Config
 	verifier   IDTokenVerifier
 	sessions   *CookieSessionAuthenticator
@@ -65,8 +69,8 @@ type BFFHandler struct {
 	logger     *slog.Logger
 }
 
-// NewBFFHandler performs OIDC discovery using a non-canceled background context with a
-// bounded HTTP client timeout (so lazy JWKS refreshes keep working after startup).
+// NewBFFHandler validates OIDC config and creates a BFFHandler that performs OIDC discovery
+// lazily on first /auth/login or /auth/callback so backend startup is decoupled from IdP boot order.
 func NewBFFHandler(conf BFFConfig, sessions *CookieSessionAuthenticator, logger *slog.Logger) (*BFFHandler, error) {
 	if strings.TrimSpace(conf.Issuer) == "" {
 		return nil, errors.New("bff oidc issuer is required")
@@ -85,34 +89,104 @@ func NewBFFHandler(conf BFFConfig, sessions *CookieSessionAuthenticator, logger 
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: oidcHTTPTimeout}
 	}
-
-	// Pass context.Background() (NOT a short-lived canceled startup ctx) so go-oidc's
-	// internal RemoteKeySet can refresh JWKS keys throughout the server lifetime.
-	oidcCtx := oidc.ClientContext(context.Background(), httpClient)
-	provider, err := oidc.NewProvider(oidcCtx, conf.Issuer)
-	if err != nil {
-		return nil, fmt.Errorf("oidc discovery for %q: %w", conf.Issuer, err)
+	if strings.TrimSpace(conf.InternalURL) != "" {
+		rewritten, err := withInternalOIDCTransport(httpClient, conf.Issuer, conf.InternalURL)
+		if err != nil {
+			return nil, err
+		}
+		httpClient = rewritten
 	}
 
-	scopes := conf.Scopes
+	if logger == nil {
+		logger = slog.Default()
+	}
+	nowFn := conf.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+
+	return &BFFHandler{
+		conf:       conf,
+		sessions:   sessions,
+		httpClient: httpClient,
+		secure:     conf.SecureCookie,
+		now:        nowFn,
+		logger:     logger,
+	}, nil
+}
+
+func (h *BFFHandler) ensureOIDC() (*oauth2.Config, IDTokenVerifier, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if h.oauth2Cfg != nil {
+		return h.oauth2Cfg, h.verifier, nil
+	}
+
+	// Pass context.Background() (NOT a short-lived request ctx) so go-oidc's
+	// internal RemoteKeySet can refresh JWKS keys throughout the server lifetime.
+	oidcCtx := oidc.ClientContext(context.Background(), h.httpClient)
+	provider, err := oidc.NewProvider(oidcCtx, h.conf.Issuer)
+	if err != nil {
+		return nil, nil, fmt.Errorf("oidc discovery for %q: %w", h.conf.Issuer, err)
+	}
+
+	scopes := h.conf.Scopes
 	if len(scopes) == 0 {
 		scopes = []string{oidc.ScopeOpenID, "profile"}
 	}
 
-	oauth2Cfg := &oauth2.Config{
-		ClientID:     conf.ClientID,
-		ClientSecret: conf.ClientSecret,
-		RedirectURL:  conf.RedirectURL,
+	h.oauth2Cfg = &oauth2.Config{
+		ClientID:     h.conf.ClientID,
+		ClientSecret: h.conf.ClientSecret,
+		RedirectURL:  h.conf.RedirectURL,
 		Endpoint:     provider.Endpoint(),
 		Scopes:       scopes,
 	}
-
-	idTokenVerifier := provider.Verifier(&oidc.Config{
-		ClientID:             conf.ClientID,
+	h.verifier = provider.Verifier(&oidc.Config{
+		ClientID:             h.conf.ClientID,
 		SupportedSigningAlgs: []string{oidc.RS256, oidc.ES256, oidc.PS256, oidc.EdDSA},
 	})
+	return h.oauth2Cfg, h.verifier, nil
+}
 
-	return NewBFFHandlerWithComponents(oauth2Cfg, idTokenVerifier, sessions, httpClient, conf.SecureCookie, conf.Now, logger), nil
+type internalHostTransport struct {
+	base        http.RoundTripper
+	issuerHost  string
+	internalURL *url.URL
+}
+
+func (t *internalHostTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL != nil && strings.EqualFold(req.URL.Host, t.issuerHost) {
+		cloned := req.Clone(req.Context())
+		cloned.URL.Scheme = t.internalURL.Scheme
+		cloned.URL.Host = t.internalURL.Host
+		cloned.Host = t.issuerHost
+		return t.base.RoundTrip(cloned)
+	}
+	return t.base.RoundTrip(req)
+}
+
+func withInternalOIDCTransport(client *http.Client, issuer, internalRaw string) (*http.Client, error) {
+	issuerURL, err := url.Parse(strings.TrimSpace(issuer))
+	if err != nil || issuerURL.Host == "" {
+		return nil, fmt.Errorf("invalid OIDC issuer URL %q", issuer)
+	}
+	internalURL, err := url.Parse(strings.TrimSpace(internalRaw))
+	if err != nil || internalURL.Host == "" || (internalURL.Scheme != "http" && internalURL.Scheme != "https") {
+		return nil, fmt.Errorf("invalid AUTH_INTERNAL_URL %q", internalRaw)
+	}
+	base := client.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	cp := *client
+	cp.Transport = &internalHostTransport{
+		base:        base,
+		issuerHost:  issuerURL.Host,
+		internalURL: internalURL,
+	}
+	return &cp, nil
 }
 
 // NewBFFHandlerWithComponents builds a BFFHandler from pre-built OAuth2/OIDC components (ideal for tests).
@@ -157,6 +231,13 @@ func (h *BFFHandler) Routes() http.Handler {
 }
 
 func (h *BFFHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
+	oauth2Cfg, _, err := h.ensureOIDC()
+	if err != nil {
+		h.logger.WarnContext(r.Context(), "oidc provider unavailable", slog.String("error", err.Error()))
+		h.writeAuthError(w, r, http.StatusServiceUnavailable, "AUTH_UNAVAILABLE", "identity provider unavailable")
+		return
+	}
+
 	state, err := randomToken(32)
 	if err != nil {
 		h.writeAuthError(w, r, http.StatusInternalServerError, "INTERNAL_ERROR", "failed to initialize login")
@@ -192,7 +273,7 @@ func (h *BFFHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   int(loginTxTTL.Seconds()),
 	})
 
-	authURL := h.oauth2Cfg.AuthCodeURL(
+	authURL := oauth2Cfg.AuthCodeURL(
 		state,
 		oauth2.S256ChallengeOption(verifier),
 		oidc.Nonce(nonce),
@@ -239,8 +320,15 @@ func (h *BFFHandler) handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	oauth2Cfg, verifier, err := h.ensureOIDC()
+	if err != nil {
+		h.logger.WarnContext(r.Context(), "oidc provider unavailable", slog.String("error", err.Error()))
+		h.writeAuthError(w, r, http.StatusServiceUnavailable, "AUTH_UNAVAILABLE", "identity provider unavailable")
+		return
+	}
+
 	exchangeCtx := context.WithValue(r.Context(), oauth2.HTTPClient, h.httpClient)
-	oauthToken, err := h.oauth2Cfg.Exchange(exchangeCtx, code, oauth2.VerifierOption(tx.Verifier))
+	oauthToken, err := oauth2Cfg.Exchange(exchangeCtx, code, oauth2.VerifierOption(tx.Verifier))
 	if err != nil {
 		h.logger.WarnContext(r.Context(), "oidc code exchange failed", slog.String("error", err.Error()))
 		h.writeAuthError(w, r, http.StatusUnauthorized, "UNAUTHORIZED", "authentication failed")
@@ -253,7 +341,7 @@ func (h *BFFHandler) handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	idToken, err := h.verifier.Verify(r.Context(), rawIDToken)
+	idToken, err := verifier.Verify(r.Context(), rawIDToken)
 	if err != nil {
 		h.logger.WarnContext(r.Context(), "id_token verification failed", slog.String("error", err.Error()))
 		h.writeAuthError(w, r, http.StatusUnauthorized, "UNAUTHORIZED", "invalid id_token")

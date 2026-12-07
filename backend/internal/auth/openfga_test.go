@@ -69,9 +69,9 @@ func TestOpenFGAAuthorizer_ReBACAndCartesianPrevention(t *testing.T) {
 	// alice is assigned to (alpha, Site 1) and (beta, Site 2) — MUST NOT access (alpha, Site 2).
 	allowedTuples := map[string]bool{
 		"user:alice|view|study:alpha":       true,
-		"user:alice|view|site:alpha/Site 1": true,
+		"user:alice|view|site:alpha/site-1": true,
 		"user:alice|view|study:beta":        true,
-		"user:alice|view|site:beta/Site 2":  true,
+		"user:alice|view|site:beta/site-2":  true,
 	}
 
 	var seenAuthHeader string
