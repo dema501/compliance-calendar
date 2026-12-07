@@ -1,0 +1,16 @@
+version: v0.14.0
+
+log:
+  level: info
+  format: json
+
+namespaces:
+  location: file:///etc/config/keto/namespaces.ts
+
+serve:
+  read:
+    host: 0.0.0.0
+    port: 4466
+  write:
+    host: 0.0.0.0
+    port: 4467

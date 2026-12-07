@@ -20,75 +20,90 @@ services:
       retries: 10
     restart: unless-stopped
 
-  zitadel:
-    image: ghcr.io/zitadel/zitadel:v3.2.1
+  kratos-migrate:
+    image: oryd/kratos:v1.3.1
+    profiles: ["auth"]
+    command:
+      ["-c", "/etc/config/kratos/kratos.yml", "migrate", "sql", "-e", "--yes"]
+    environment:
+      DSN: "postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres-dev-password}@db:5432/kratos?sslmode=disable"
+    volumes:
+      - ./deploy/kratos:/etc/config/kratos
+    extra_hosts:
+      - "db:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  kratos:
+    image: oryd/kratos:v1.3.1
     profiles: ["auth"]
     command:
       [
-        "start-from-init",
-        "--masterkey",
-        "${ZITADEL_MASTERKEY:-MasterkeyNeedsToHave32Characters}",
-        "--tlsMode",
-        "disabled",
+        "serve",
+        "-c",
+        "/etc/config/kratos/kratos.yml",
+        "--dev",
+        "--watch-courier",
       ]
     environment:
-      ZITADEL_DATABASE_POSTGRES_HOST: "db"
-      ZITADEL_DATABASE_POSTGRES_PORT: "5432"
-      ZITADEL_DATABASE_POSTGRES_DATABASE: "zitadel"
-      ZITADEL_DATABASE_POSTGRES_USER_USERNAME: "${POSTGRES_USER:-postgres}"
-      ZITADEL_DATABASE_POSTGRES_USER_PASSWORD: "${POSTGRES_PASSWORD:-postgres-dev-password}"
-      ZITADEL_DATABASE_POSTGRES_USER_SSL_MODE: "disable"
-      ZITADEL_DATABASE_POSTGRES_ADMIN_USERNAME: "${POSTGRES_USER:-postgres}"
-      ZITADEL_DATABASE_POSTGRES_ADMIN_PASSWORD: "${POSTGRES_PASSWORD:-postgres-dev-password}"
-      ZITADEL_DATABASE_POSTGRES_ADMIN_SSL_MODE: "disable"
-      ZITADEL_EXTERNALDOMAIN: "${ZITADEL_EXTERNALDOMAIN:-localhost}"
-      ZITADEL_EXTERNALPORT: "8085"
-      ZITADEL_EXTERNALSECURE: "false"
-      ZITADEL_TLS_ENABLED: "false"
-      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_USERNAME: "coordinator@alpha.local"
-      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORD: "Password1!"
-      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORDCHANGEREQUIRED: "false"
-      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_FIRSTNAME: "Clinical"
-      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_LASTNAME: "Coordinator"
-      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_ADDRESS: "coordinator@alpha.local"
-      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_VERIFIED: "true"
-      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_USERNAME: "bootstrap-admin"
-      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_NAME: "Bootstrap Admin"
-      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_PAT_EXPIRATIONDATE: "2029-01-01T00:00:00Z"
-      ZITADEL_FIRSTINSTANCE_PATPATH: "/zitadel-init/admin.pat"
+      DSN: "postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres-dev-password}@db:5432/kratos?sslmode=disable"
+      SECRETS_COOKIE: "${KRATOS_COOKIE_SECRET:-please-change-me-32-char-cookie-secret}"
+      SECRETS_CIPHER: "${KRATOS_CIPHER_SECRET:-32-LONG-SECRET-NOT-SECURE-AT-ALL}"
     volumes:
-      - /tmp/zitadel-bootstrap:/zitadel-init
+      - ./deploy/kratos:/etc/config/kratos
     ports:
-      - "8085:8080"
+      - "4433:4433"
+      - "4434:4434"
     extra_hosts:
       - "db:host-gateway"
     depends_on:
       db:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "/app/zitadel", "ready"]
+      test: ["CMD", "wget", "-qO-", "http://localhost:4433/health/ready"]
       interval: 5s
       timeout: 3s
       retries: 15
     restart: unless-stopped
 
-  openfga:
-    image: openfga/openfga:v1.8.9
+  keto-migrate:
+    image: oryd/keto:v0.14.0
     profiles: ["auth"]
-    command: ["run", "--datastore-engine", "memory"]
+    command: ["migrate", "up", "-y", "-c", "/etc/config/keto/keto.yml"]
     environment:
-      OPENFGA_GRPC_ADDR: "0.0.0.0:8081"
-      OPENFGA_HTTP_ENABLED: "false"
-      OPENFGA_PLAYGROUND_ENABLED: "false"
-      OPENFGA_AUTHN_METHOD: "preshared"
-      OPENFGA_AUTHN_PRESHARED_KEYS: "${OPENFGA_API_TOKEN:-dev-openfga-preshared-key}"
+      DSN: "postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres-dev-password}@db:5432/keto?sslmode=disable"
+    volumes:
+      - ./deploy/keto:/etc/config/keto
+    extra_hosts:
+      - "db:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  keto:
+    image: oryd/keto:v0.14.0
+    profiles: ["auth"]
+    command: ["serve", "-c", "/etc/config/keto/keto.yml"]
+    environment:
+      DSN: "postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres-dev-password}@db:5432/keto?sslmode=disable"
+    volumes:
+      - ./deploy/keto:/etc/config/keto
     ports:
-      - "8081:8081"
+      - "4466:4466"
+      - "4467:4467"
+    extra_hosts:
+      - "db:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD", "/usr/local/bin/grpc_health_probe", "-addr=localhost:8081"]
+      test: ["CMD", "wget", "-qO-", "http://localhost:4466/health/ready"]
       interval: 5s
       timeout: 3s
-      retries: 10
+      retries: 15
     restart: unless-stopped
 
   backend:
@@ -106,29 +121,18 @@ services:
       SEED_DIR: "/seed"
       DATABASE_URL: "${DATABASE_URL:-postgres://postgres:postgres-dev-password@db:5432/compliance?sslmode=disable}"
       DEBUG: "${DEBUG:-false}"
-      # CIDRs of proxies (e.g. reproxy) allowed to set X-Forwarded-For for client IP & rate limiting.
       TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
-      # Go BFF + ZITADEL AuthN (empty AUTH_ISSUER keeps default unauthenticated README mode open).
-      AUTH_ISSUER: "${AUTH_ISSUER:-}"
-      AUTH_INTERNAL_URL: "${AUTH_INTERNAL_URL:-}"
-      AUTH_CLIENT_ID: "${AUTH_CLIENT_ID:-}"
-      AUTH_CLIENT_SECRET: "${AUTH_CLIENT_SECRET:-}"
-      AUTH_REDIRECT_URL: "${AUTH_REDIRECT_URL:-http://localhost:3000/auth/callback}"
-      AUTH_COOKIE_SECRET: "${AUTH_COOKIE_SECRET:-}"
-      AUTH_COOKIE_SECURE: "${AUTH_COOKIE_SECURE:-false}"
-      # OpenFGA gRPC AuthZ (required when AUTH_ISSUER is set; fail-closed).
-      OPENFGA_GRPC_ADDR: "${OPENFGA_GRPC_ADDR:-}"
-      OPENFGA_STORE_ID: "${OPENFGA_STORE_ID:-}"
-      OPENFGA_MODEL_ID: "${OPENFGA_MODEL_ID:-}"
-      OPENFGA_API_TOKEN: "${OPENFGA_API_TOKEN:-}"
+      # Ory Kratos AuthN + Ory Keto AuthZ (empty AUTH_KRATOS_PUBLIC_URL keeps default README mode open).
+      AUTH_KRATOS_PUBLIC_URL: "${AUTH_KRATOS_PUBLIC_URL:-}"
+      AUTH_KETO_READ_URL: "${AUTH_KETO_READ_URL:-}"
     volumes:
       - ./seed:/seed
     ports:
       - "8080:8080"
     extra_hosts:
       - "db:host-gateway"
-      - "zitadel:host-gateway"
-      - "openfga:host-gateway"
+      - "kratos:host-gateway"
+      - "keto:host-gateway"
     depends_on:
       db:
         condition: service_healthy
@@ -155,11 +159,9 @@ services:
       - ./frontend/dist:/var/www/dist
     ports:
       - "3000:8080"
-    # Apple container's gateway DNS can be unavailable (e.g. under some VPNs), and the
-    # reproxy image has no shell for container-compose's /etc/hosts patching, so pin
-    # `backend` to the host, where the backend port is published. Works on Docker too.
     extra_hosts:
       - "backend:host-gateway"
+      - "kratos:host-gateway"
     depends_on:
       backend:
         condition: service_healthy

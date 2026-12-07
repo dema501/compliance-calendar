@@ -82,12 +82,26 @@ func NewInjector(opts cfg.Rest) do.Injector {
 		}, sessions, logger)
 	})
 
-	// Resource-level Authorizer seam: uses OpenFGA over gRPC when OPENFGA_GRPC_ADDR is set.
-	// Fails closed if AUTH_ISSUER is enabled without an explicit Authorizer/OpenFGA config.
+	// KratosAuthenticator is resolved only when AUTH_KRATOS_PUBLIC_URL is configured.
+	do.Provide(injector, func(i do.Injector) (*auth.KratosAuthenticator, error) {
+		conf := do.MustInvoke[cfg.Rest](i)
+		logger := do.MustInvoke[*slog.Logger](i)
+		return auth.NewKratosAuthenticator(auth.KratosConfig{
+			PublicURL: conf.Auth.KratosPublicURL,
+		}, logger)
+	})
+
+	// Resource-level Authorizer seam: supports Ory Keto (when AUTH_KETO_READ_URL is set)
+	// or OpenFGA gRPC (when OPENFGA_GRPC_ADDR is set). Fails closed if AuthN is enabled without AuthZ.
 	do.Provide(injector, func(i do.Injector) (auth.Authorizer, error) {
 		conf := do.MustInvoke[cfg.Rest](i)
+		logger := do.MustInvoke[*slog.Logger](i)
+		if conf.Auth.KetoReadURL != "" {
+			return auth.NewKetoAuthorizer(auth.KetoConfig{
+				ReadURL: conf.Auth.KetoReadURL,
+			}, logger)
+		}
 		if conf.OpenFGA.Enabled() {
-			logger := do.MustInvoke[*slog.Logger](i)
 			return auth.NewOpenFGAAuthorizer(auth.OpenFGAConfig{
 				GRPCAddr:   conf.OpenFGA.GRPCAddr,
 				StoreID:    conf.OpenFGA.StoreID,
@@ -96,6 +110,9 @@ func NewInjector(opts cfg.Rest) do.Injector {
 				RPCTimeout: conf.OpenFGA.RPCTimeout,
 				CacheTTL:   conf.OpenFGA.CacheTTL,
 			}, logger)
+		}
+		if conf.Auth.KratosEnabled() {
+			return nil, errors.New("AUTH_KETO_READ_URL is required when AUTH_KRATOS_PUBLIC_URL is enabled (fail-closed)")
 		}
 		if conf.Auth.Enabled() {
 			return nil, errors.New("OPENFGA_GRPC_ADDR is required when AUTH_ISSUER is enabled (fail-closed)")
@@ -120,7 +137,18 @@ func NewInjector(opts cfg.Rest) do.Injector {
 
 		var handlerOpts []api.Option
 		handlerOpts = append(handlerOpts, api.WithAuthorizer(authorizer))
-		if conf.Auth.Enabled() {
+		switch {
+		case conf.Auth.KratosEnabled():
+			kratosAuth, err := do.Invoke[*auth.KratosAuthenticator](i)
+			if err != nil {
+				return nil, err
+			}
+			handlerOpts = append(handlerOpts, api.WithAuthenticator(kratosAuth))
+			logger.Info("[INFO] Ory Kratos cookie auth + Ory Keto ReBAC enabled",
+				slog.String("kratos", conf.Auth.KratosPublicURL),
+				slog.String("keto", conf.Auth.KetoReadURL),
+			)
+		case conf.Auth.Enabled():
 			sessions, err := do.Invoke[*auth.CookieSessionAuthenticator](i)
 			if err != nil {
 				return nil, err
@@ -140,6 +168,20 @@ func NewInjector(opts cfg.Rest) do.Injector {
 		h, err := do.Invoke[*api.RestHandler](i)
 		if err != nil {
 			return nil, err
+		}
+		if conf.Auth.KratosEnabled() {
+			kratosAuth, err := do.Invoke[*auth.KratosAuthenticator](i)
+			if err != nil {
+				return nil, err
+			}
+			authorizer, err := do.Invoke[auth.Authorizer](i)
+			if err != nil {
+				return nil, err
+			}
+			root := chi.NewRouter()
+			root.Get("/api/auth/me", auth.NewAuthMeHandler(kratosAuth, authorizer))
+			root.Mount("/", h.Routes())
+			return root, nil
 		}
 		if !conf.Auth.Enabled() {
 			return h.Routes(), nil

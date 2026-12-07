@@ -375,7 +375,7 @@ describe("ParticipantCalendarPage stale-request cancellation & 404 state", () =>
     expect(await findByText("Participant not found")).toBeTruthy();
   });
 
-  it("renders a Sign in required card linking to /auth/login on 401 without Bearer headers", async () => {
+  it("renders a Sign in required card linking to /login on 401 without Bearer headers", async () => {
     let seenAuthHeader: string | null = null;
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       if (input instanceof Request) {
@@ -404,7 +404,7 @@ describe("ParticipantCalendarPage stale-request cancellation & 404 state", () =>
     expect(await findByText("Sign in required")).toBeTruthy();
     const link = getByRole("link", { name: "Sign in" }) as HTMLAnchorElement;
     expect(link.getAttribute("href")).toBe(
-      "/auth/login?return_to=%2Fparticipants%2FA1001%3Fmonth%3D2026-10",
+      "/login?return_to=%2Fparticipants%2FA1001%3Fmonth%3D2026-10",
     );
     expect(seenAuthHeader).toBeNull();
   });

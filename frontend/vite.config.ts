@@ -80,8 +80,12 @@ export default defineConfig({
         target: process.env.API_TARGET || "http://localhost:8080",
         changeOrigin: true,
       },
-      "/auth": {
-        target: process.env.API_TARGET || "http://localhost:8080",
+      "/self-service": {
+        target: process.env.KRATOS_TARGET || "http://localhost:4433",
+        changeOrigin: true,
+      },
+      "/sessions": {
+        target: process.env.KRATOS_TARGET || "http://localhost:4433",
         changeOrigin: true,
       },
       "/ping": {

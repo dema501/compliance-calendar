@@ -41,11 +41,11 @@ export const apiClient = createClient<paths>({
   fetch: (request) => globalThis.fetch(request),
 });
 
-/** Builds the same-origin Go BFF login URL preserving the current relative route. */
+/** Builds the same-origin headless login URL preserving the current relative route. */
 export function buildLoginUrl(returnTo: string): string {
   const safePath =
     returnTo.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/";
-  return `/auth/login?return_to=${encodeURIComponent(safePath)}`;
+  return `/login?return_to=${encodeURIComponent(safePath)}`;
 }
 
 export interface AuthPermissions {
@@ -66,15 +66,15 @@ export const OPEN_AUTH_SESSION: AuthSession = {
   permissions: { canSwitchParticipants: true },
 };
 
-/** Queries GET /auth/me to discover authenticated user role and UI capability hints. */
+/** Queries GET /api/auth/me to discover authenticated Kratos session and Ory Keto UI capability hints. */
 export async function fetchAuthMe(signal?: AbortSignal): Promise<AuthSession> {
-  const response = await globalThis.fetch(`${defaultOrigin}/auth/me`, {
+  const response = await globalThis.fetch(`${defaultOrigin}/api/auth/me`, {
     method: "GET",
     credentials: "include",
     signal,
   });
 
-  // 404 means BFF auth is disabled (default unauthenticated README mode).
+  // 404 means auth is disabled (default unauthenticated README mode).
   if (response.status === 404) {
     return OPEN_AUTH_SESSION;
   }
