@@ -73,16 +73,15 @@ dev-auth:
 			--build-arg GIT_SHA=$(GIT_SHA) \
 			-t compliance-calendar-frontend:local ./frontend; \
 		$(COMPOSE) --profile auth up -d db; \
-		$(COMPOSE) --profile auth up kratos-migrate keto-migrate; \
-		$(COMPOSE) --profile auth up -d kratos keto; \
+		$(COMPOSE) --profile auth up -d kratos-migrate keto-migrate; \
+		sleep 5; \
+		AUTH_KRATOS_PUBLIC_URL=http://kratos:4433 AUTH_KETO_READ_URL=http://keto:4466 AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) --profile auth up -d kratos keto backend frontend; \
 		(cd backend && go run ./cmd/orybootstrap); \
-		AUTH_KRATOS_PUBLIC_URL=http://kratos:4433 AUTH_KETO_READ_URL=http://keto:4466 AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) --profile auth up kratos keto backend frontend; \
 	else \
 		$(COMPOSE) --profile auth up -d db; \
 		$(COMPOSE) --profile auth up kratos-migrate keto-migrate; \
-		$(COMPOSE) --profile auth up -d kratos keto; \
+		AUTH_KRATOS_PUBLIC_URL=http://kratos:4433 AUTH_KETO_READ_URL=http://keto:4466 AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) --profile auth up -d --build kratos keto backend frontend; \
 		(cd backend && go run ./cmd/orybootstrap); \
-		AUTH_KRATOS_PUBLIC_URL=http://kratos:4433 AUTH_KETO_READ_URL=http://keto:4466 AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) --profile auth up --build kratos keto backend frontend; \
 	fi
 
 ## Run static security & supply-chain checks (govulncheck, fga model test, bun audit)
