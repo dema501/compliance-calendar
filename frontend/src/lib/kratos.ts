@@ -11,6 +11,10 @@ export const kratos = new FrontendApi(
   new Configuration({
     basePath: defaultOrigin,
     credentials: "include",
+    // Kratos returns 303 HTML redirect on /self-service/*/browser unless Accept: application/json is sent.
+    headers: {
+      Accept: "application/json",
+    },
   }),
 );
 
