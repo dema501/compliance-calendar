@@ -8,11 +8,15 @@ import {
 } from "react-router";
 import {
   ApiError,
+  type AuthSession,
   buildLoginUrl,
   type CalendarResponse,
   DEFAULT_AS_OF,
+  fetchAuthMe,
   fetchParticipantCalendar,
   fetchParticipants,
+  logoutSession,
+  OPEN_AUTH_SESSION,
   type ParticipantSummary,
 } from "@/api/client";
 import { CalendarGrid } from "@/components/calendar/CalendarGrid";
@@ -39,6 +43,8 @@ export function ParticipantCalendarPage() {
   const navigate = useNavigate();
 
   const [asOf, setAsOf] = useState<string>(DEFAULT_AS_OF);
+  const [authSession, setAuthSession] =
+    useState<AuthSession>(OPEN_AUTH_SESSION);
   const [participants, setParticipants] = useState<ParticipantSummary[]>([]);
   const [calendar, setCalendar] = useState<CalendarResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -55,6 +61,24 @@ export function ParticipantCalendarPage() {
   useEffect(() => {
     document.title = `Participant ${participantId} — ${formatMonthTitle(selectedMonth)} | Compliance Calendar`;
   }, [participantId, selectedMonth]);
+
+  // Discover authenticated session & UI capability hints from GET /auth/me
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchAuthMe(controller.signal)
+      .then((session) => {
+        if (!controller.signal.aborted) {
+          setAuthSession(session);
+        }
+      })
+      .catch(() => {
+        // Non-fatal: fall back to open session defaults if /auth/me is unreachable
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [reloadCounter]);
 
   // Load participant directory once for the header switcher and server asOf
   useEffect(() => {
@@ -123,6 +147,23 @@ export function ParticipantCalendarPage() {
     );
   };
 
+  const handleLogout = () => {
+    logoutSession()
+      .catch(() => {
+        // Ignore network errors and refresh auth state
+      })
+      .finally(() => {
+        setAuthSession({
+          authEnabled: true,
+          authenticated: false,
+          permissions: { canSwitchParticipants: false },
+        });
+        setParticipants([]);
+        setCalendar(null);
+        setReloadCounter((count) => count + 1);
+      });
+  };
+
   const isUnauthorized =
     error instanceof ApiError &&
     (error.status === 401 || error.code === "UNAUTHORIZED");
@@ -144,6 +185,10 @@ export function ParticipantCalendarPage() {
         site={knownParticipantSite}
         participants={participants}
         onSelectParticipant={handleSelectParticipant}
+        canSwitchParticipants={authSession.permissions.canSwitchParticipants}
+        authenticated={authSession.authenticated}
+        role={authSession.role}
+        onLogout={handleLogout}
       />
 
       <main className="mx-auto flex max-w-[1280px] flex-col gap-5 px-6 py-7 sm:px-10">

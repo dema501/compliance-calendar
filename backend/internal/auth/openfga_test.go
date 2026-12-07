@@ -205,3 +205,37 @@ func TestOpenFGAAuthorizer_CacheAndSingleflightDDoSCoalescing(t *testing.T) {
 	assert.True(t, authorizer.CanViewParticipant(context.Background(), alice, res))
 	assert.Equal(t, int32(1), srv.calls.Load())
 }
+
+func TestOpenFGAAuthorizer_ParticipantSelfAccessOnly(t *testing.T) {
+	t.Parallel()
+
+	// Participant p1001 has self access on participant:alpha/A1001 ONLY (not site:alpha/site-1 or A1002).
+	allowedTuples := map[string]bool{
+		"user:p1001|view|study:alpha":             true,
+		"user:p1001|view|participant:alpha/A1001": true,
+	}
+
+	srv := &fakeOpenFGAServer{
+		checkFn: func(_ context.Context, req *openfgav1.CheckRequest) (*openfgav1.CheckResponse, error) {
+			tk := req.GetTupleKey()
+			key := tk.GetUser() + "|" + tk.GetRelation() + "|" + tk.GetObject()
+			return &openfgav1.CheckResponse{Allowed: allowedTuples[key]}, nil
+		},
+	}
+
+	client := newBufconnOpenFGAClient(t, srv)
+	authorizer := auth.NewOpenFGAAuthorizerWithClient(client, auth.OpenFGAConfig{
+		StoreID:      "store-123",
+		DisableCache: true,
+	}, nil)
+	t.Cleanup(func() { _ = authorizer.Shutdown() })
+
+	p1001 := auth.Principal{Subject: "p1001", Role: "participant"}
+	assert.True(t, authorizer.CanViewStudy(context.Background(), p1001, "alpha"))
+	assert.True(t, authorizer.CanViewParticipant(context.Background(), p1001, auth.ParticipantResource{
+		StudyID: "alpha", ParticipantID: "A1001", Site: "Site 1",
+	}))
+	assert.False(t, authorizer.CanViewParticipant(context.Background(), p1001, auth.ParticipantResource{
+		StudyID: "alpha", ParticipantID: "A1002", Site: "Site 1",
+	}), "participant role must not see other participants even at the same site")
+}

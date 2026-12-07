@@ -418,7 +418,21 @@ func (h *BFFHandler) handleMe(w http.ResponseWriter, r *http.Request) {
 		"authenticated": true,
 		"subject":       p.Subject,
 		"role":          p.Role,
+		"permissions": map[string]bool{
+			"canSwitchParticipants": canSwitchParticipants(p.Role),
+		},
 	})
+}
+
+// canSwitchParticipants returns UX capability hints derived from the caller's role.
+// Fails closed: only study admins and coordinators see the participant switcher.
+func canSwitchParticipants(role string) bool {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "admin", "coordinator":
+		return true
+	default:
+		return false
+	}
 }
 
 func (h *BFFHandler) writeAuthError(w http.ResponseWriter, r *http.Request, status int, code, msg string) {

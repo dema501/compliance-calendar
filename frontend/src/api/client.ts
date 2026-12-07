@@ -48,6 +48,63 @@ export function buildLoginUrl(returnTo: string): string {
   return `/auth/login?return_to=${encodeURIComponent(safePath)}`;
 }
 
+export interface AuthPermissions {
+  canSwitchParticipants: boolean;
+}
+
+export interface AuthSession {
+  authEnabled: boolean;
+  authenticated: boolean;
+  subject?: string;
+  role?: string;
+  permissions: AuthPermissions;
+}
+
+export const OPEN_AUTH_SESSION: AuthSession = {
+  authEnabled: false,
+  authenticated: false,
+  permissions: { canSwitchParticipants: true },
+};
+
+/** Queries GET /auth/me to discover authenticated user role and UI capability hints. */
+export async function fetchAuthMe(signal?: AbortSignal): Promise<AuthSession> {
+  const response = await globalThis.fetch(`${defaultOrigin}/auth/me`, {
+    method: "GET",
+    credentials: "include",
+    signal,
+  });
+
+  // 404 means BFF auth is disabled (default unauthenticated README mode).
+  if (response.status === 404) {
+    return OPEN_AUTH_SESSION;
+  }
+
+  if (response.status === 401 || !response.ok) {
+    return {
+      authEnabled: true,
+      authenticated: false,
+      permissions: { canSwitchParticipants: false },
+    };
+  }
+
+  const data = (await response.json()) as {
+    authenticated?: boolean;
+    subject?: string;
+    role?: string;
+    permissions?: Partial<AuthPermissions>;
+  };
+
+  return {
+    authEnabled: true,
+    authenticated: Boolean(data.authenticated),
+    subject: data.subject,
+    role: data.role,
+    permissions: {
+      canSwitchParticipants: Boolean(data.permissions?.canSwitchParticipants),
+    },
+  };
+}
+
 /** Ends the HttpOnly BFF session via same-origin POST /auth/logout. */
 export async function logoutSession(): Promise<void> {
   await globalThis.fetch(`${defaultOrigin}/auth/logout`, {

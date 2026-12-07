@@ -145,23 +145,40 @@ func (a *OpenFGAAuthorizer) CanViewStudy(ctx context.Context, p Principal, study
 	if p.Subject == "" || studyID == "" {
 		return false
 	}
-	return a.check(ctx, formatUser(p.Subject), relationView, formatStudy(studyID))
+	allowed, _ := a.check(ctx, formatUser(p.Subject), relationView, formatStudy(studyID))
+	return allowed
 }
 
-// CanViewParticipant reports whether the principal has "view" permission on site:<studyID>/<site>.
-// Scoping the site object by studyID prevents cross-study Cartesian-product escalation.
+// CanViewParticipant reports whether the principal has "view" permission on either
+// site:<studyID>/<site> (study admin / site coordinator / monitor) or
+// participant:<studyID>/<participantID> (participant self-access).
 func (a *OpenFGAAuthorizer) CanViewParticipant(ctx context.Context, p Principal, res ParticipantResource) bool {
-	if p.Subject == "" || res.StudyID == "" || res.Site == "" {
+	if p.Subject == "" || res.StudyID == "" {
 		return false
 	}
-	return a.check(ctx, formatUser(p.Subject), relationView, formatSite(res.StudyID, res.Site))
+	user := formatUser(p.Subject)
+	if res.Site != "" {
+		allowed, err := a.check(ctx, user, relationView, formatSite(res.StudyID, res.Site))
+		if allowed {
+			return true
+		}
+		if err != nil {
+			// Fail closed immediately on OpenFGA transport/RPC errors rather than issuing a second RPC.
+			return false
+		}
+	}
+	if res.ParticipantID != "" {
+		allowed, _ := a.check(ctx, user, relationView, formatParticipant(res.StudyID, res.ParticipantID))
+		return allowed
+	}
+	return false
 }
 
-func (a *OpenFGAAuthorizer) check(ctx context.Context, user, relation, object string) bool {
+func (a *OpenFGAAuthorizer) check(ctx context.Context, user, relation, object string) (bool, error) {
 	cacheKey := user + "|" + relation + "|" + object
 	if a.cache != nil {
 		if allowed, found, err := a.cache.Get(cacheKey); err == nil && found {
-			return allowed
+			return allowed, nil
 		}
 	}
 
@@ -190,10 +207,10 @@ func (a *OpenFGAAuthorizer) check(ctx context.Context, user, relation, object st
 			slog.String("object", object),
 			slog.String("error", err.Error()),
 		)
-		return false
+		return false, err
 	}
 	allowed, ok := val.(bool)
-	return ok && allowed
+	return ok && allowed, nil
 }
 
 func (a *OpenFGAAuthorizer) checkRPC(ctx context.Context, user, relation, object string) (bool, error) {
@@ -242,4 +259,8 @@ func formatSite(studyID, site string) string {
 	// OpenFGA object IDs forbid whitespace (regex: ^[^\s]{2,256}$), so normalize e.g. "Site 1" -> "site-1".
 	slug := strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(site))), "-")
 	return "site:" + studyID + "/" + slug
+}
+
+func formatParticipant(studyID, participantID string) string {
+	return "participant:" + studyID + "/" + strings.TrimSpace(participantID)
 }

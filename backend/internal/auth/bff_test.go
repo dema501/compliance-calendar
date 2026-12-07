@@ -261,6 +261,23 @@ func TestBFFHandler_FullPKCELoginCallbackMeLogoutAndCSRF(t *testing.T) {
 	assert.Equal(t, true, meBody["authenticated"])
 	assert.Equal(t, "user:alice", meBody["subject"])
 	assert.Equal(t, "coordinator", meBody["role"])
+	perms, ok := meBody["permissions"].(map[string]any)
+	require.True(t, ok, "GET /auth/me must include permissions object")
+	assert.Equal(t, true, perms["canSwitchParticipants"])
+
+	// 4b. Participant role receives canSwitchParticipants: false (fail-closed UI hint).
+	recPartCookie := httptest.NewRecorder()
+	require.NoError(t, sessions.WriteSession(recPartCookie, auth.Principal{Subject: "user:p1001", Role: "participant"}))
+	recPartMe := httptest.NewRecorder()
+	reqPartMe := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
+	reqPartMe.AddCookie(recPartCookie.Result().Cookies()[0])
+	root.ServeHTTP(recPartMe, reqPartMe)
+	require.Equal(t, http.StatusOK, recPartMe.Code)
+	var partMeBody map[string]any
+	require.NoError(t, json.Unmarshal(recPartMe.Body.Bytes(), &partMeBody))
+	partPerms, ok := partMeBody["permissions"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, false, partPerms["canSwitchParticipants"])
 
 	// 5. Cross-site, headerless, and cross-origin POST /auth/logout are all rejected (fail-closed CSRF).
 	for _, tc := range []struct {

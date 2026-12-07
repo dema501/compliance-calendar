@@ -51,6 +51,14 @@ tuples:
       context:
         expires_at: "2026-10-31T23:59:59Z"
 
+  # Participant p1001 can only view their own calendar (A1001), not other Site 1 participants
+  - user: user:p1001
+    relation: participant
+    object: study:alpha
+  - user: user:p1001
+    relation: self
+    object: participant:alpha/A1001
+
 tests:
   - name: Study admin inherits all sites in alpha but not beta
     check:
@@ -105,5 +113,24 @@ tests:
         object: site:alpha/site-2
         context:
           current_time: "2026-11-01T00:00:00Z"
+        assertions:
+          view: false
+
+  - name: Participant self-only access (A1001 allowed, site-1 and A1002 denied)
+    check:
+      - user: user:p1001
+        object: study:alpha
+        assertions:
+          view: true
+      - user: user:p1001
+        object: site:alpha/site-1
+        assertions:
+          view: false
+      - user: user:p1001
+        object: participant:alpha/A1001
+        assertions:
+          view: true
+      - user: user:p1001
+        object: participant:alpha/A1002
         assertions:
           view: false

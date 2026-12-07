@@ -8,7 +8,8 @@ type study
     define admin: [user]
     define coordinator: [user]
     define monitor: [user with non_expired_grant]
-    define view: admin or coordinator or monitor
+    define participant: [user]
+    define view: admin or coordinator or monitor or participant
 
 type site
   relations
@@ -16,6 +17,12 @@ type site
     define coordinator: [user]
     define monitor: [user with non_expired_grant]
     define view: coordinator or monitor or admin from study
+
+type participant
+  relations
+    define site: [site]
+    define self: [user]
+    define view: self or view from site
 
 condition non_expired_grant(current_time: timestamp, expires_at: timestamp) {
   current_time < expires_at

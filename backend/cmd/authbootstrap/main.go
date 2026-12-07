@@ -25,17 +25,20 @@ import (
 )
 
 const (
-	defaultZitadelURL      = "http://localhost:8085"
-	defaultZitadelPATFile  = "/tmp/zitadel-bootstrap/admin.pat"
-	defaultOpenFGAAddr     = "localhost:8081"
-	defaultOpenFGAToken    = "dev-openfga-preshared-key"
-	defaultEnvOut          = "/tmp/compliance-calendar.env.auth"
-	defaultRedirectURL     = "http://localhost:3000/auth/callback"
-	defaultPostLogoutURL   = "http://localhost:3000/"
-	defaultProjectName     = "compliance-calendar"
-	defaultAppName         = "compliance-bff"
-	defaultBootstrapUser   = "coordinator@alpha.local"
-	defaultCookieSecretLen = 32
+	defaultZitadelURL        = "http://localhost:8085"
+	defaultZitadelPATFile    = "/tmp/zitadel-bootstrap/admin.pat"
+	defaultOpenFGAAddr       = "localhost:8081"
+	defaultOpenFGAToken      = "dev-openfga-preshared-key"
+	defaultEnvOut            = "/tmp/compliance-calendar.env.auth"
+	defaultRedirectURL       = "http://localhost:3000/auth/callback"
+	defaultPostLogoutURL     = "http://localhost:3000/"
+	defaultProjectName       = "compliance-calendar"
+	defaultAppName           = "compliance-bff"
+	defaultBootstrapUser     = "coordinator@alpha.local"
+	defaultParticipantUser   = "participant@alpha.local"
+	defaultParticipantCode   = "A1001"
+	defaultBootstrapPassword = "Password1!"
+	defaultCookieSecretLen   = 32
 )
 
 func main() {
@@ -70,7 +73,10 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("ensure zitadel project: %w", err)
 	}
 	if err := zc.ensureProjectRole(ctx, projectID, "coordinator", "Clinical Coordinator"); err != nil {
-		return fmt.Errorf("ensure zitadel role: %w", err)
+		return fmt.Errorf("ensure zitadel coordinator role: %w", err)
+	}
+	if err := zc.ensureProjectRole(ctx, projectID, "participant", "Study Participant"); err != nil {
+		return fmt.Errorf("ensure zitadel participant role: %w", err)
 	}
 	clientID, clientSecret, err := zc.ensureOIDCApp(ctx, projectID, defaultAppName)
 	if err != nil {
@@ -81,11 +87,18 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("find zitadel human user %q: %w", loginUser, err)
 	}
 	if err := zc.ensureUserGrant(ctx, userID, projectID, []string{"coordinator"}); err != nil {
-		return fmt.Errorf("ensure zitadel user grant: %w", err)
+		return fmt.Errorf("ensure zitadel coordinator grant: %w", err)
+	}
+	participantUserID, err := zc.ensureHumanUser(ctx, defaultParticipantUser, "Study", "Participant", defaultBootstrapPassword)
+	if err != nil {
+		return fmt.Errorf("ensure zitadel participant user: %w", err)
+	}
+	if err := zc.ensureUserGrant(ctx, participantUserID, projectID, []string{"participant"}); err != nil {
+		return fmt.Errorf("ensure zitadel participant grant: %w", err)
 	}
 
-	fmt.Printf("Configuring OpenFGA at %s for user:%s...\n", fgaAddr, userID)
-	storeID, modelID, err := bootstrapOpenFGA(ctx, fgaAddr, fgaToken, userID)
+	fmt.Printf("Configuring OpenFGA at %s for coordinator user:%s and participant user:%s...\n", fgaAddr, userID, participantUserID)
+	storeID, modelID, err := bootstrapOpenFGA(ctx, fgaAddr, fgaToken, userID, participantUserID)
 	if err != nil {
 		return fmt.Errorf("bootstrap openfga: %w", err)
 	}
@@ -118,7 +131,8 @@ func run(ctx context.Context) error {
 	}
 
 	fmt.Printf("Auth bootstrap complete! Env written to %s\n", envOut)
-	fmt.Printf("  ZITADEL Login: %s (Password: Password1!)\n", loginUser)
+	fmt.Printf("  Coordinator Login: %s (Password: %s) — all sites + Switch participant\n", loginUser, defaultBootstrapPassword)
+	fmt.Printf("  Participant Login: %s (Password: %s) — %s only, switcher hidden\n", defaultParticipantUser, defaultBootstrapPassword, defaultParticipantCode)
 	fmt.Printf("  OpenFGA Store: %s  Model: %s\n", storeID, modelID)
 	return nil
 }
@@ -363,6 +377,49 @@ func (z *zitadelClient) findHumanUserID(ctx context.Context, username string) (s
 	return "", errors.New("no human user found in ZITADEL")
 }
 
+func (z *zitadelClient) ensureHumanUser(ctx context.Context, username, firstName, lastName, password string) (string, error) {
+	var searchResp struct {
+		Result []struct {
+			ID       string `json:"id"`
+			UserName string `json:"userName"`
+		} `json:"result"`
+	}
+	_, err := z.doJSON(ctx, http.MethodPost, "/management/v1/users/_search", map[string]any{
+		"queries": []map[string]any{
+			{"userNameQuery": map[string]any{"userName": username, "method": "TEXT_QUERY_METHOD_EQUALS"}},
+		},
+	}, &searchResp)
+	if err != nil {
+		return "", err
+	}
+	if len(searchResp.Result) > 0 {
+		return searchResp.Result[0].ID, nil
+	}
+
+	var createResp struct {
+		UserID string `json:"userId"`
+	}
+	_, err = z.doJSON(ctx, http.MethodPost, "/management/v1/users/human/_import", map[string]any{
+		"userName": username,
+		"profile": map[string]any{
+			"firstName":         firstName,
+			"lastName":          lastName,
+			"displayName":       firstName + " " + lastName,
+			"preferredLanguage": "en",
+		},
+		"email": map[string]any{
+			"email":           username,
+			"isEmailVerified": true,
+		},
+		"password":               password,
+		"passwordChangeRequired": false,
+	}, &createResp)
+	if err != nil {
+		return "", err
+	}
+	return createResp.UserID, nil
+}
+
 func (z *zitadelClient) ensureUserGrant(ctx context.Context, userID, projectID string, roles []string) error {
 	status, err := z.doJSON(ctx, http.MethodPost, "/management/v1/users/"+userID+"/grants", map[string]any{
 		"projectId": projectID,
@@ -374,7 +431,7 @@ func (z *zitadelClient) ensureUserGrant(ctx context.Context, userID, projectID s
 	return nil
 }
 
-func bootstrapOpenFGA(ctx context.Context, addr, apiToken, userID string) (string, string, error) {
+func bootstrapOpenFGA(ctx context.Context, addr, apiToken, coordinatorUserID, participantUserID string) (string, string, error) {
 	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return "", "", fmt.Errorf("dial openfga: %w", err)
@@ -433,10 +490,12 @@ func bootstrapOpenFGA(ctx context.Context, addr, apiToken, userID string) (strin
 	}
 
 	tuples := []*openfgav1.TupleKey{
-		{User: "user:" + userID, Relation: "admin", Object: "study:alpha"},
+		{User: "user:" + coordinatorUserID, Relation: "admin", Object: "study:alpha"},
 		{User: "study:alpha", Relation: "study", Object: "site:alpha/site-1"},
 		{User: "study:alpha", Relation: "study", Object: "site:alpha/site-2"},
 		{User: "study:alpha", Relation: "study", Object: "site:alpha/site-3"},
+		{User: "user:" + participantUserID, Relation: "participant", Object: "study:alpha"},
+		{User: "user:" + participantUserID, Relation: "self", Object: "participant:alpha/" + defaultParticipantCode},
 	}
 	for _, tk := range tuples {
 		_, err := client.Write(rpcCtx, &openfgav1.WriteRequest{
@@ -465,6 +524,7 @@ func complianceTypeDefinitions() []*openfgav1.TypeDefinition {
 				"admin":       directThis,
 				"coordinator": directThis,
 				"monitor":     directThis,
+				"participant": directThis,
 				"view": {
 					Userset: &openfgav1.Userset_Union{
 						Union: &openfgav1.Usersets{
@@ -472,6 +532,7 @@ func complianceTypeDefinitions() []*openfgav1.TypeDefinition {
 								{Userset: &openfgav1.Userset_ComputedUserset{ComputedUserset: &openfgav1.ObjectRelation{Relation: "admin"}}},
 								{Userset: &openfgav1.Userset_ComputedUserset{ComputedUserset: &openfgav1.ObjectRelation{Relation: "coordinator"}}},
 								{Userset: &openfgav1.Userset_ComputedUserset{ComputedUserset: &openfgav1.ObjectRelation{Relation: "monitor"}}},
+								{Userset: &openfgav1.Userset_ComputedUserset{ComputedUserset: &openfgav1.ObjectRelation{Relation: "participant"}}},
 							},
 						},
 					},
@@ -482,6 +543,7 @@ func complianceTypeDefinitions() []*openfgav1.TypeDefinition {
 					"admin":       {DirectlyRelatedUserTypes: userRef},
 					"coordinator": {DirectlyRelatedUserTypes: userRef},
 					"monitor":     {DirectlyRelatedUserTypes: userMonitorRef},
+					"participant": {DirectlyRelatedUserTypes: userRef},
 					"view":        {},
 				},
 			},
@@ -515,6 +577,35 @@ func complianceTypeDefinitions() []*openfgav1.TypeDefinition {
 					"coordinator": {DirectlyRelatedUserTypes: userRef},
 					"monitor":     {DirectlyRelatedUserTypes: userMonitorRef},
 					"view":        {},
+				},
+			},
+		},
+		{
+			Type: "participant",
+			Relations: map[string]*openfgav1.Userset{
+				"site": directThis,
+				"self": directThis,
+				"view": {
+					Userset: &openfgav1.Userset_Union{
+						Union: &openfgav1.Usersets{
+							Child: []*openfgav1.Userset{
+								{Userset: &openfgav1.Userset_ComputedUserset{ComputedUserset: &openfgav1.ObjectRelation{Relation: "self"}}},
+								{Userset: &openfgav1.Userset_TupleToUserset{
+									TupleToUserset: &openfgav1.TupleToUserset{
+										Tupleset:        &openfgav1.ObjectRelation{Relation: "site"},
+										ComputedUserset: &openfgav1.ObjectRelation{Relation: "view"},
+									},
+								}},
+							},
+						},
+					},
+				},
+			},
+			Metadata: &openfgav1.Metadata{
+				Relations: map[string]*openfgav1.RelationMetadata{
+					"site": {DirectlyRelatedUserTypes: []*openfgav1.RelationReference{{Type: "site"}}},
+					"self": {DirectlyRelatedUserTypes: userRef},
+					"view": {},
 				},
 			},
 		},

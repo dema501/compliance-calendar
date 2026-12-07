@@ -450,4 +450,31 @@ describe("ParticipantHeader switcher", () => {
     const value = container.querySelector('[data-slot="select-value"]');
     expect(value?.textContent).toBe("Participant A9999");
   });
+
+  it("hides Switch participant and Back button for participant role and renders role badge + Sign out", () => {
+    let loggedOut = false;
+    const { queryByText, queryByRole, getByText, getByRole } = render(
+      <ParticipantHeader
+        participantId="A1001"
+        site="Site 1"
+        participants={participants}
+        onSelectParticipant={() => {}}
+        canSwitchParticipants={false}
+        authenticated={true}
+        role="participant"
+        onLogout={() => {
+          loggedOut = true;
+        }}
+      />,
+    );
+
+    expect(queryByText("Switch participant")).toBeNull();
+    expect(
+      queryByRole("button", { name: "Back to study participants" }),
+    ).toBeNull();
+    expect(getByText("participant")).toBeTruthy();
+
+    fireEvent.click(getByRole("button", { name: "Sign out" }));
+    expect(loggedOut).toBe(true);
+  });
 });
