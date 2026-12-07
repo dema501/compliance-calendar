@@ -21,8 +21,8 @@ type site
 type participant
   relations
     define site: [site]
-    define self: [user]
-    define view: self or view from site
+    define owner: [user]
+    define view: owner or view from site
 
 condition non_expired_grant(current_time: timestamp, expires_at: timestamp) {
   current_time < expires_at

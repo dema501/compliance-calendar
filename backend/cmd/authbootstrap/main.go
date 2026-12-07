@@ -495,7 +495,7 @@ func bootstrapOpenFGA(ctx context.Context, addr, apiToken, coordinatorUserID, pa
 		{User: "study:alpha", Relation: "study", Object: "site:alpha/site-2"},
 		{User: "study:alpha", Relation: "study", Object: "site:alpha/site-3"},
 		{User: "user:" + participantUserID, Relation: "participant", Object: "study:alpha"},
-		{User: "user:" + participantUserID, Relation: "self", Object: "participant:alpha/" + defaultParticipantCode},
+		{User: "user:" + participantUserID, Relation: "owner", Object: "participant:alpha/" + defaultParticipantCode},
 	}
 	for _, tk := range tuples {
 		_, err := client.Write(rpcCtx, &openfgav1.WriteRequest{
@@ -583,13 +583,13 @@ func complianceTypeDefinitions() []*openfgav1.TypeDefinition {
 		{
 			Type: "participant",
 			Relations: map[string]*openfgav1.Userset{
-				"site": directThis,
-				"self": directThis,
+				"site":  directThis,
+				"owner": directThis,
 				"view": {
 					Userset: &openfgav1.Userset_Union{
 						Union: &openfgav1.Usersets{
 							Child: []*openfgav1.Userset{
-								{Userset: &openfgav1.Userset_ComputedUserset{ComputedUserset: &openfgav1.ObjectRelation{Relation: "self"}}},
+								{Userset: &openfgav1.Userset_ComputedUserset{ComputedUserset: &openfgav1.ObjectRelation{Relation: "owner"}}},
 								{Userset: &openfgav1.Userset_TupleToUserset{
 									TupleToUserset: &openfgav1.TupleToUserset{
 										Tupleset:        &openfgav1.ObjectRelation{Relation: "site"},
@@ -603,9 +603,9 @@ func complianceTypeDefinitions() []*openfgav1.TypeDefinition {
 			},
 			Metadata: &openfgav1.Metadata{
 				Relations: map[string]*openfgav1.RelationMetadata{
-					"site": {DirectlyRelatedUserTypes: []*openfgav1.RelationReference{{Type: "site"}}},
-					"self": {DirectlyRelatedUserTypes: userRef},
-					"view": {},
+					"site":  {DirectlyRelatedUserTypes: []*openfgav1.RelationReference{{Type: "site"}}},
+					"owner": {DirectlyRelatedUserTypes: userRef},
+					"view":  {},
 				},
 			},
 		},

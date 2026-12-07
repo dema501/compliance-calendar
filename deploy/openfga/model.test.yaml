@@ -56,7 +56,7 @@ tuples:
     relation: participant
     object: study:alpha
   - user: user:p1001
-    relation: self
+    relation: owner
     object: participant:alpha/A1001
 
 tests:
