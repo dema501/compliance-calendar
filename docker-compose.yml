@@ -122,9 +122,9 @@ services:
       DATABASE_URL: "${DATABASE_URL:-postgres://postgres:postgres-dev-password@db:5432/compliance?sslmode=disable}"
       DEBUG: "${DEBUG:-false}"
       TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
-      # Ory Kratos AuthN + Ory Keto AuthZ (empty AUTH_KRATOS_PUBLIC_URL keeps default README mode open).
+      # Ory Kratos AuthN + Ory Keto gRPC AuthZ (empty AUTH_KRATOS_PUBLIC_URL keeps default README mode open).
       AUTH_KRATOS_PUBLIC_URL: "${AUTH_KRATOS_PUBLIC_URL:-}"
-      AUTH_KETO_READ_URL: "${AUTH_KETO_READ_URL:-}"
+      AUTH_KETO_READ_GRPC_ADDR: "${AUTH_KETO_READ_GRPC_ADDR:-}"
     volumes:
       - ./seed:/seed
     ports:

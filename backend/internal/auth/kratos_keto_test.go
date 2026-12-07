@@ -3,18 +3,59 @@ package auth_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
+	rts "github.com/ory/keto/proto/ory/keto/relation_tuples/v1alpha2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
 
 	"compliance-calendar/internal/auth"
 )
+
+type fakeKetoCheckServer struct {
+	rts.UnimplementedCheckServiceServer
+	checkFn func(ctx context.Context, req *rts.CheckRequest) (*rts.CheckResponse, error)
+}
+
+func (f *fakeKetoCheckServer) Check(ctx context.Context, req *rts.CheckRequest) (*rts.CheckResponse, error) {
+	return f.checkFn(ctx, req)
+}
+
+func newBufconnKetoClient(t *testing.T, srv *fakeKetoCheckServer) rts.CheckServiceClient {
+	t.Helper()
+
+	lis := bufconn.Listen(1024 * 1024)
+	grpcSrv := grpc.NewServer()
+	rts.RegisterCheckServiceServer(grpcSrv, srv)
+	go func() {
+		_ = grpcSrv.Serve(lis)
+	}()
+	t.Cleanup(func() {
+		grpcSrv.Stop()
+		_ = lis.Close()
+	})
+
+	conn, err := grpc.NewClient(
+		"passthrough:///bufnet-keto",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			return lis.DialContext(ctx)
+		}),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	return rts.NewCheckServiceClient(conn)
+}
 
 func TestKratosAuthenticator_WhoAmICachingAndFailClosed(t *testing.T) {
 	t.Parallel()
@@ -73,7 +114,7 @@ func TestKratosAuthenticator_WhoAmICachingAndFailClosed(t *testing.T) {
 	assert.Equal(t, int32(1), calls.Load())
 }
 
-func TestKetoAuthorizer_ReBACParticipantSelfAndAuthMeCapabilities(t *testing.T) {
+func TestKetoAuthorizer_GRPCReBACParticipantSelfAndAuthMeCapabilities(t *testing.T) {
 	t.Parallel()
 
 	allowed := map[string]bool{
@@ -84,37 +125,17 @@ func TestKetoAuthorizer_ReBACParticipantSelfAndAuthMeCapabilities(t *testing.T) 
 		"Participant|alpha/A1001|view|part-1":     true,
 	}
 
-	client := &http.Client{
-		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			assert.Equal(t, "/relation-tuples/check", r.URL.Path)
-			raw, _ := io.ReadAll(r.Body)
-			var reqBody struct {
-				Namespace string `json:"namespace"`
-				Object    string `json:"object"`
-				Relation  string `json:"relation"`
-				SubjectID string `json:"subject_id"`
-			}
-			require.NoError(t, json.Unmarshal(raw, &reqBody))
-			key := reqBody.Namespace + "|" + reqBody.Object + "|" + reqBody.Relation + "|" + reqBody.SubjectID
-			ok := allowed[key]
-
-			rec := httptest.NewRecorder()
-			if ok {
-				rec.WriteHeader(http.StatusOK)
-			} else {
-				rec.WriteHeader(http.StatusForbidden)
-			}
-			_ = json.NewEncoder(rec).Encode(map[string]bool{"allowed": ok})
-			return rec.Result(), nil
-		}),
+	srv := &fakeKetoCheckServer{
+		checkFn: func(_ context.Context, req *rts.CheckRequest) (*rts.CheckResponse, error) {
+			tuple := req.GetTuple()
+			key := tuple.GetNamespace() + "|" + tuple.GetObject() + "|" + tuple.GetRelation() + "|" + tuple.GetSubject().GetId()
+			return &rts.CheckResponse{Allowed: allowed[key]}, nil
+		},
 	}
 
-	keto, err := auth.NewKetoAuthorizer(auth.KetoConfig{
-		ReadURL:      "http://keto.test:4466",
+	keto := auth.NewKetoAuthorizerWithClient(newBufconnKetoClient(t, srv), auth.KetoConfig{
 		DisableCache: true,
-		HTTPClient:   client,
 	}, nil)
-	require.NoError(t, err)
 	t.Cleanup(func() { _ = keto.Shutdown() })
 
 	coord := auth.Principal{Subject: "coord-1", Role: "coordinator"}
@@ -129,7 +150,7 @@ func TestKetoAuthorizer_ReBACParticipantSelfAndAuthMeCapabilities(t *testing.T) 
 		StudyID: "alpha", ParticipantID: "A1002", Site: "Site 2",
 	}))
 
-	// Participant sees only A1001 (self/owner), NOT A1002 at Site 1, and cannot switch participants.
+	// Participant sees only A1001 (owner), NOT A1002 at Site 1, and cannot switch participants.
 	assert.True(t, keto.CanViewStudy(context.Background(), part, "alpha"))
 	assert.False(t, keto.CanSwitchParticipants(context.Background(), part, "alpha"))
 	assert.True(t, keto.CanViewParticipant(context.Background(), part, auth.ParticipantResource{
@@ -139,7 +160,7 @@ func TestKetoAuthorizer_ReBACParticipantSelfAndAuthMeCapabilities(t *testing.T) 
 		StudyID: "alpha", ParticipantID: "A1002", Site: "Site 1",
 	}))
 
-	// GET /api/auth/me exposes Ory Keto's switch_participants capability directly.
+	// GET /api/auth/me exposes Ory Keto's switch_participants capability directly via gRPC.
 	meHandler := auth.NewAuthMeHandler(stubAuthFunc(func(_ context.Context, _ *http.Request) (auth.Principal, error) {
 		return part, nil
 	}), keto)
@@ -161,20 +182,17 @@ func TestKetoAuthorizer_ReBACParticipantSelfAndAuthMeCapabilities(t *testing.T) 
 	assert.False(t, body.Permissions.CanSwitchParticipants)
 }
 
-func TestKetoAuthorizer_FailClosedOnTransportError(t *testing.T) {
+func TestKetoAuthorizer_FailClosedOnGRPCError(t *testing.T) {
 	t.Parallel()
 
-	client := &http.Client{
-		Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
-			return nil, errors.New("connection refused")
-		}),
+	srv := &fakeKetoCheckServer{
+		checkFn: func(_ context.Context, _ *rts.CheckRequest) (*rts.CheckResponse, error) {
+			return nil, status.Error(codes.Unavailable, "keto unavailable")
+		},
 	}
-	keto, err := auth.NewKetoAuthorizer(auth.KetoConfig{
-		ReadURL:      "http://keto.test:4466",
+	keto := auth.NewKetoAuthorizerWithClient(newBufconnKetoClient(t, srv), auth.KetoConfig{
 		DisableCache: true,
-		HTTPClient:   client,
 	}, nil)
-	require.NoError(t, err)
 	t.Cleanup(func() { _ = keto.Shutdown() })
 
 	p := auth.Principal{Subject: "coord-1"}

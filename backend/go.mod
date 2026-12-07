@@ -14,6 +14,7 @@ require (
 	github.com/jessevdk/go-flags v1.6.1
 	github.com/oapi-codegen/runtime v1.8.0
 	github.com/openfga/api/proto v0.0.0-20260928071936-c0650ce2169b
+	github.com/ory/keto/proto v0.13.0-alpha.0
 	github.com/samber/do/v2 v2.1.0
 	github.com/samber/hot v0.13.1
 	github.com/samber/oops v1.23.2

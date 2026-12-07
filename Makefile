@@ -75,12 +75,12 @@ dev-auth:
 		$(COMPOSE) --profile auth up -d db; \
 		$(COMPOSE) --profile auth up -d kratos-migrate keto-migrate; \
 		sleep 5; \
-		AUTH_KRATOS_PUBLIC_URL=http://kratos:4433 AUTH_KETO_READ_URL=http://keto:4466 AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) --profile auth up -d kratos keto backend frontend; \
+		AUTH_KRATOS_PUBLIC_URL=http://kratos:4433 AUTH_KETO_READ_GRPC_ADDR=keto:4466 AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) --profile auth up -d kratos keto backend frontend; \
 		(cd backend && go run ./cmd/orybootstrap); \
 	else \
 		$(COMPOSE) --profile auth up -d db; \
 		$(COMPOSE) --profile auth up kratos-migrate keto-migrate; \
-		AUTH_KRATOS_PUBLIC_URL=http://kratos:4433 AUTH_KETO_READ_URL=http://keto:4466 AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) --profile auth up -d --build kratos keto backend frontend; \
+		AUTH_KRATOS_PUBLIC_URL=http://kratos:4433 AUTH_KETO_READ_GRPC_ADDR=keto:4466 AS_OF=$(AS_OF) GIT_BRANCH=$(GIT_BRANCH) GIT_SHA=$(GIT_SHA) $(COMPOSE) --profile auth up -d --build kratos keto backend frontend; \
 		(cd backend && go run ./cmd/orybootstrap); \
 	fi
 

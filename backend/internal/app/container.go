@@ -91,14 +91,14 @@ func NewInjector(opts cfg.Rest) do.Injector {
 		}, logger)
 	})
 
-	// Resource-level Authorizer seam: supports Ory Keto (when AUTH_KETO_READ_URL is set)
+	// Resource-level Authorizer seam: supports Ory Keto gRPC (when AUTH_KETO_READ_GRPC_ADDR is set)
 	// or OpenFGA gRPC (when OPENFGA_GRPC_ADDR is set). Fails closed if AuthN is enabled without AuthZ.
 	do.Provide(injector, func(i do.Injector) (auth.Authorizer, error) {
 		conf := do.MustInvoke[cfg.Rest](i)
 		logger := do.MustInvoke[*slog.Logger](i)
-		if conf.Auth.KetoReadURL != "" {
+		if conf.Auth.KetoReadGRPCAddr != "" {
 			return auth.NewKetoAuthorizer(auth.KetoConfig{
-				ReadURL: conf.Auth.KetoReadURL,
+				GRPCAddr: conf.Auth.KetoReadGRPCAddr,
 			}, logger)
 		}
 		if conf.OpenFGA.Enabled() {
@@ -112,7 +112,7 @@ func NewInjector(opts cfg.Rest) do.Injector {
 			}, logger)
 		}
 		if conf.Auth.KratosEnabled() {
-			return nil, errors.New("AUTH_KETO_READ_URL is required when AUTH_KRATOS_PUBLIC_URL is enabled (fail-closed)")
+			return nil, errors.New("AUTH_KETO_READ_GRPC_ADDR is required when AUTH_KRATOS_PUBLIC_URL is enabled (fail-closed)")
 		}
 		if conf.Auth.Enabled() {
 			return nil, errors.New("OPENFGA_GRPC_ADDR is required when AUTH_ISSUER is enabled (fail-closed)")
@@ -144,9 +144,9 @@ func NewInjector(opts cfg.Rest) do.Injector {
 				return nil, err
 			}
 			handlerOpts = append(handlerOpts, api.WithAuthenticator(kratosAuth))
-			logger.Info("[INFO] Ory Kratos cookie auth + Ory Keto ReBAC enabled",
+			logger.Info("[INFO] Ory Kratos cookie auth + Ory Keto gRPC ReBAC enabled",
 				slog.String("kratos", conf.Auth.KratosPublicURL),
-				slog.String("keto", conf.Auth.KetoReadURL),
+				slog.String("keto_grpc", conf.Auth.KetoReadGRPCAddr),
 			)
 		case conf.Auth.Enabled():
 			sessions, err := do.Invoke[*auth.CookieSessionAuthenticator](i)

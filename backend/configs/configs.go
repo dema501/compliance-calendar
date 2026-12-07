@@ -41,17 +41,17 @@ type Limits struct {
 // Auth wraps Go BFF OIDC PKCE + AEAD HttpOnly cookie settings (e.g. ZITADEL).
 // Leaving Issuer empty disables authentication (default README mode).
 type Auth struct {
-	KratosPublicURL string        `long:"kratos-public-url" env:"KRATOS_PUBLIC_URL" description:"Ory Kratos Public API URL (e.g. http://kratos:4433); empty disables Kratos auth"`
-	KetoReadURL     string        `long:"keto-read-url" env:"KETO_READ_URL" description:"Ory Keto Read API URL (e.g. http://keto:4466); required when KRATOS_PUBLIC_URL is set"`
-	Issuer          string        `long:"issuer" env:"ISSUER" description:"OIDC issuer URL (e.g. http://localhost:8085); empty disables OIDC BFF authentication"`
-	InternalURL     string        `long:"internal-url" env:"INTERNAL_URL" description:"optional container-internal OIDC base URL (e.g. http://zitadel:8085) preserving Issuer Host header"`
-	ClientID        string        `long:"client-id" env:"CLIENT_ID" description:"OIDC client ID for the BFF"`
-	ClientSecret    string        `long:"client-secret" env:"CLIENT_SECRET" description:"OIDC client secret for the BFF (optional for PKCE public clients)"`
-	RedirectURL     string        `long:"redirect-url" env:"REDIRECT_URL" default:"http://localhost:3000/auth/callback" description:"OIDC callback URL handled by the Go BFF"`
-	CookieSecret    string        `long:"cookie-secret" env:"COOKIE_SECRET" description:"32+ byte secret for AEAD-encrypting HttpOnly BFF session cookies"`
-	CookieName      string        `long:"cookie-name" env:"COOKIE_NAME" default:"cc_session" description:"name of the HttpOnly BFF session cookie"`
-	SessionTTL      time.Duration `long:"session-ttl" env:"SESSION_TTL" default:"15m" description:"lifetime of the locally-verified AEAD session cookie"`
-	CookieSecure    bool          `long:"cookie-secure" env:"COOKIE_SECURE" description:"set Secure flag on session cookies (enable in HTTPS production)"`
+	KratosPublicURL  string        `long:"kratos-public-url" env:"KRATOS_PUBLIC_URL" description:"Ory Kratos Public API URL (e.g. http://kratos:4433); empty disables Kratos auth"`
+	KetoReadGRPCAddr string        `long:"keto-read-grpc-addr" env:"KETO_READ_GRPC_ADDR" description:"Ory Keto Read gRPC address (e.g. keto:4466); required when KRATOS_PUBLIC_URL is set"`
+	Issuer           string        `long:"issuer" env:"ISSUER" description:"OIDC issuer URL (e.g. http://localhost:8085); empty disables OIDC BFF authentication"`
+	InternalURL      string        `long:"internal-url" env:"INTERNAL_URL" description:"optional container-internal OIDC base URL (e.g. http://zitadel:8085) preserving Issuer Host header"`
+	ClientID         string        `long:"client-id" env:"CLIENT_ID" description:"OIDC client ID for the BFF"`
+	ClientSecret     string        `long:"client-secret" env:"CLIENT_SECRET" description:"OIDC client secret for the BFF (optional for PKCE public clients)"`
+	RedirectURL      string        `long:"redirect-url" env:"REDIRECT_URL" default:"http://localhost:3000/auth/callback" description:"OIDC callback URL handled by the Go BFF"`
+	CookieSecret     string        `long:"cookie-secret" env:"COOKIE_SECRET" description:"32+ byte secret for AEAD-encrypting HttpOnly BFF session cookies"`
+	CookieName       string        `long:"cookie-name" env:"COOKIE_NAME" default:"cc_session" description:"name of the HttpOnly BFF session cookie"`
+	SessionTTL       time.Duration `long:"session-ttl" env:"SESSION_TTL" default:"15m" description:"lifetime of the locally-verified AEAD session cookie"`
+	CookieSecure     bool          `long:"cookie-secure" env:"COOKIE_SECURE" description:"set Secure flag on session cookies (enable in HTTPS production)"`
 }
 
 // KratosEnabled reports whether Ory Kratos session authentication is configured.

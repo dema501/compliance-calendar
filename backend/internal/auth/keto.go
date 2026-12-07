@@ -1,22 +1,22 @@
 package auth
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"strings"
 	"time"
 
+	rts "github.com/ory/keto/proto/ory/keto/relation_tuples/v1alpha2"
 	"github.com/samber/hot"
 	"golang.org/x/sync/singleflight"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
 const (
-	defaultKetoTimeout       = 2 * time.Second
+	defaultKetoRPCTimeout    = 2 * time.Second
 	defaultKetoCacheTTL      = 10 * time.Second
 	defaultKetoCacheCapacity = 10_000
 
@@ -28,24 +28,24 @@ const (
 	ketoRelationSwitchParticipants = "switch_participants"
 )
 
-// KetoConfig configures the Ory Keto Read API ReBAC Authorizer.
+// KetoConfig configures the Ory Keto gRPC Read API ReBAC Authorizer.
 type KetoConfig struct {
-	ReadURL       string
-	Timeout       time.Duration
+	GRPCAddr      string
+	RPCTimeout    time.Duration
 	CacheTTL      time.Duration
 	CacheCapacity int
 	DisableCache  bool
-	HTTPClient    *http.Client
 }
 
 // KetoAuthorizer evaluates Study, Site, Participant, and UI capability permissions against
-// Ory Keto's internal Read API (fail-closed on any missing input, HTTP error, or timeout).
+// Ory Keto over native gRPC (fail-closed on any missing input, gRPC error, or timeout).
 type KetoAuthorizer struct {
-	checkURL string
-	client   *http.Client
-	cache    *hot.HotCache[string, bool]
-	sf       singleflight.Group
-	logger   *slog.Logger
+	client     rts.CheckServiceClient
+	conn       *grpc.ClientConn
+	rpcTimeout time.Duration
+	cache      *hot.HotCache[string, bool]
+	sf         singleflight.Group
+	logger     *slog.Logger
 }
 
 // Compile-time checks that *KetoAuthorizer implements Authorizer and CapabilityChecker.
@@ -54,26 +54,34 @@ var (
 	_ CapabilityChecker = (*KetoAuthorizer)(nil)
 )
 
-// NewKetoAuthorizer builds a fail-closed Ory Keto Authorizer.
+// NewKetoAuthorizer dials the Ory Keto gRPC Read server (e.g. keto:4466) and builds a fail-closed Authorizer.
 func NewKetoAuthorizer(conf KetoConfig, logger *slog.Logger) (*KetoAuthorizer, error) {
-	base := strings.TrimRight(strings.TrimSpace(conf.ReadURL), "/")
-	if base == "" {
-		return nil, errors.New("keto read URL is required")
+	addr := strings.TrimSpace(conf.GRPCAddr)
+	addr = strings.TrimPrefix(addr, "http://")
+	addr = strings.TrimPrefix(addr, "https://")
+	if addr == "" {
+		return nil, errors.New("keto gRPC address is required")
 	}
-	timeout := conf.Timeout
+
+	conn, err := grpc.NewClient(
+		addr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create keto gRPC client for %q: %w", addr, err)
+	}
+
+	authz := NewKetoAuthorizerWithClient(rts.NewCheckServiceClient(conn), conf, logger)
+	authz.conn = conn
+	return authz, nil
+}
+
+// NewKetoAuthorizerWithClient builds a KetoAuthorizer around an existing gRPC CheckServiceClient
+// (ideal for bufconn-backed in-process tests).
+func NewKetoAuthorizerWithClient(client rts.CheckServiceClient, conf KetoConfig, logger *slog.Logger) *KetoAuthorizer {
+	timeout := conf.RPCTimeout
 	if timeout <= 0 {
-		timeout = defaultKetoTimeout
-	}
-	client := conf.HTTPClient
-	if client == nil {
-		client = &http.Client{
-			Timeout: timeout,
-			Transport: &http.Transport{
-				MaxIdleConns:        100,
-				MaxIdleConnsPerHost: 100,
-				IdleConnTimeout:     90 * time.Second,
-			},
-		}
+		timeout = defaultKetoRPCTimeout
 	}
 	if logger == nil {
 		logger = slog.Default()
@@ -96,22 +104,28 @@ func NewKetoAuthorizer(conf KetoConfig, logger *slog.Logger) (*KetoAuthorizer, e
 	}
 
 	return &KetoAuthorizer{
-		checkURL: base + "/relation-tuples/check",
-		client:   client,
-		cache:    decisionCache,
-		logger:   logger,
-	}, nil
+		client:     client,
+		rpcTimeout: timeout,
+		cache:      decisionCache,
+		logger:     logger,
+	}
 }
 
-// Shutdown stops the decision cache janitor.
+// Shutdown stops the decision cache janitor and closes the gRPC connection.
 func (k *KetoAuthorizer) Shutdown() error {
-	if k != nil && k.cache != nil {
+	if k == nil {
+		return nil
+	}
+	if k.cache != nil {
 		k.cache.StopJanitor()
+	}
+	if k.conn != nil {
+		return k.conn.Close()
 	}
 	return nil
 }
 
-// CanViewStudy checks Study:<studyID>#view for the caller.
+// CanViewStudy checks Study:<studyID>#view for the caller over gRPC.
 func (k *KetoAuthorizer) CanViewStudy(ctx context.Context, p Principal, studyID string) bool {
 	if p.Subject == "" || studyID == "" {
 		return false
@@ -120,7 +134,7 @@ func (k *KetoAuthorizer) CanViewStudy(ctx context.Context, p Principal, studyID 
 	return allowed
 }
 
-// CanSwitchParticipants evaluates Study:<studyID>#switch_participants directly from Keto OPL.
+// CanSwitchParticipants evaluates Study:<studyID>#switch_participants directly from Keto OPL over gRPC.
 func (k *KetoAuthorizer) CanSwitchParticipants(ctx context.Context, p Principal, studyID string) bool {
 	if p.Subject == "" || studyID == "" {
 		return false
@@ -172,7 +186,7 @@ func (k *KetoAuthorizer) check(ctx context.Context, namespace, object, relation,
 				return allowed, nil
 			}
 		}
-		allowed, rpcErr := k.checkHTTP(ctx, namespace, object, relation, subjectID)
+		allowed, rpcErr := k.checkRPC(ctx, namespace, object, relation, subjectID)
 		if rpcErr != nil {
 			return false, rpcErr
 		}
@@ -182,7 +196,7 @@ func (k *KetoAuthorizer) check(ctx context.Context, namespace, object, relation,
 		return allowed, nil
 	})
 	if err != nil {
-		k.logger.WarnContext(ctx, "keto check failed (fail-closed)",
+		k.logger.WarnContext(ctx, "keto gRPC check failed (fail-closed)",
 			slog.String("namespace", namespace),
 			slog.String("object", object),
 			slog.String("relation", relation),
@@ -195,40 +209,20 @@ func (k *KetoAuthorizer) check(ctx context.Context, namespace, object, relation,
 	return ok && allowed, nil
 }
 
-func (k *KetoAuthorizer) checkHTTP(ctx context.Context, namespace, object, relation, subjectID string) (bool, error) {
-	body, err := json.Marshal(map[string]string{
-		"namespace":  namespace,
-		"object":     object,
-		"relation":   relation,
-		"subject_id": subjectID,
+func (k *KetoAuthorizer) checkRPC(ctx context.Context, namespace, object, relation, subjectID string) (bool, error) {
+	rpcCtx, cancel := context.WithTimeout(ctx, k.rpcTimeout)
+	defer cancel()
+
+	resp, err := k.client.Check(rpcCtx, &rts.CheckRequest{
+		Tuple: &rts.RelationTuple{
+			Namespace: namespace,
+			Object:    object,
+			Relation:  relation,
+			Subject:   rts.NewSubjectID(subjectID),
+		},
 	})
 	if err != nil {
 		return false, err
 	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, k.checkURL, bytes.NewReader(body))
-	if err != nil {
-		return false, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := k.client.Do(req)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	// Keto returns 200 {"allowed":true} or 403 {"allowed":false}. Any other status is an error.
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusForbidden {
-		return false, fmt.Errorf("keto check returned status %d", resp.StatusCode)
-	}
-
-	var out struct {
-		Allowed bool `json:"allowed"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return false, err
-	}
-	return out.Allowed, nil
+	return resp.GetAllowed(), nil
 }
